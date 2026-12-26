@@ -1,0 +1,88 @@
+using System;
+using System.IO;
+using System.Linq;
+using OfficeQuest;
+using UnityEditor;
+using UnityEditor.Android;
+using UnityEditor.Build;
+using UnityEditor.Build.Reporting;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+public static class StanleyQuestBuild
+{
+    private const string ScenePath = "Assets/Scenes/OfficeTest.unity";
+
+    [MenuItem("StanleyQuest/Configure Android tools")]
+    public static void ConfigureAndroidTools()
+    {
+        string tools = Path.Combine(EditorApplication.applicationContentsPath, "PlaybackEngines", "AndroidPlayer");
+        AndroidExternalToolsSettings.sdkRootPath = Path.Combine(tools, "SDK");
+        AndroidExternalToolsSettings.ndkRootPath = Path.Combine(tools, "NDK");
+        AndroidExternalToolsSettings.jdkRootPath = Path.Combine(tools, "OpenJDK");
+        AndroidExternalToolsSettings.gradlePath = string.Empty;
+        string gradleHome = Environment.GetEnvironmentVariable("GRADLE_USER_HOME");
+        if (string.IsNullOrWhiteSpace(gradleHome))
+            gradleHome = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Library", "GradleUserHome"));
+        Directory.CreateDirectory(gradleHome);
+        EditorPrefs.SetString("AndroidGradleUserHomePath", gradleHome);
+        Debug.Log("[StanleyQuestBuild] Android tools configured under " + tools);
+    }
+
+    [MenuItem("StanleyQuest/Prepare test scene")]
+    public static void PrepareScene()
+    {
+        if (!AssetDatabase.IsValidFolder("Assets/Scenes"))
+            AssetDatabase.CreateFolder("Assets", "Scenes");
+
+        if (AssetDatabase.LoadAssetAtPath<SceneAsset>(ScenePath) == null)
+        {
+            bool useSingle = string.IsNullOrEmpty(SceneManager.GetActiveScene().path);
+            if (useSingle && !Application.isBatchMode && !EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
+                throw new OperationCanceledException("Scene preparation canceled.");
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, useSingle ? NewSceneMode.Single : NewSceneMode.Additive);
+            var root = new GameObject("Office test runtime");
+            SceneManager.MoveGameObjectToScene(root, scene);
+            root.AddComponent<OfficeBootstrap>();
+            if (!EditorSceneManager.SaveScene(scene, ScenePath))
+                throw new Exception("Could not save the test scene.");
+            if (!useSingle) EditorSceneManager.CloseScene(scene, true);
+        }
+
+        var scenes = EditorBuildSettings.scenes.ToList();
+        if (!scenes.Any(s => s.path == ScenePath))
+        {
+            scenes.Add(new EditorBuildSettingsScene(ScenePath, true));
+            EditorBuildSettings.scenes = scenes.ToArray();
+        }
+        AssetDatabase.SaveAssets();
+        Debug.Log("[StanleyQuestBuild] Test scene ready.");
+    }
+
+    [MenuItem("StanleyQuest/Build Android test APK")]
+    public static void BuildAndroid()
+    {
+        if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.Android)
+            throw new Exception("Switch the active build target to Android first.");
+        ConfigureAndroidTools();
+        PrepareScene();
+        PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, "com.stanleyquest.prototype");
+        PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
+        PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
+        string directory = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Builds", "Android"));
+        Directory.CreateDirectory(directory);
+        string apk = Path.Combine(directory, "StanleyQuest-Prototype.apk");
+        EditorUserBuildSettings.buildAppBundle = false;
+        var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+        {
+            scenes = new[] { ScenePath },
+            locationPathName = apk,
+            target = BuildTarget.Android,
+            options = BuildOptions.Development
+        });
+        if (report.summary.result != BuildResult.Succeeded)
+            throw new Exception("Android build failed: " + report.summary.result + ", errors " + report.summary.totalErrors);
+        Debug.Log("[StanleyQuestBuild] APK ready at " + apk);
+    }
+}

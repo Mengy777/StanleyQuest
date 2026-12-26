@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.XR;
+using CommonUsages = UnityEngine.XR.CommonUsages;
 
 namespace OfficeQuest
 {
@@ -60,7 +61,8 @@ namespace OfficeQuest
             pointer.startWidth = 0.008f;
             pointer.endWidth = 0.004f;
             pointer.useWorldSpace = true;
-            pointer.material = new Material(Shader.Find("Sprites/Default"));
+            pointer.material = new Material(Resources.Load<Shader>("OfficeTint"));
+            pointer.material.SetColor("_Color", new Color(0.6f, 1f, 0.92f));
             pointer.startColor = new Color(0.6f, 1f, 0.92f, 0.85f);
             pointer.endColor = new Color(0.6f, 1f, 0.92f, 0.6f);
             subtitle = Label(head, "", new Vector3(0, -0.39f, 1.45f), 0.035f, "FFF1D6");
@@ -170,7 +172,7 @@ namespace OfficeQuest
             if (Time.time > subtitleUntil) subtitle.text = "";
         }
 
-        private void ApplyPose(InputDevice device, Transform target)
+        private void ApplyPose(UnityEngine.XR.InputDevice device, Transform target)
         {
             if (device.TryGetFeatureValue(CommonUsages.devicePosition, out Vector3 pos))
                 target.localPosition = pos + (floorOrigin ? Vector3.zero : Vector3.up * EyeHeight);
@@ -256,3 +258,64 @@ namespace OfficeQuest
             mesh.text = text;
             return mesh;
         }
+
+        private void BuildRoom()
+        {
+            var room = new GameObject("Office test room").transform;
+            const float width = 6.8f, height = 2.8f;
+            const string wall = "C9D5CF", trim = "49656B", floor = "566D73";
+            Box(room, "Floor", new Vector3(0, -0.1f, 0.5f), new Vector3(width, 0.2f, 13), floor, true);
+            Box(room, "Ceiling", new Vector3(0, height + 0.08f, 0.5f), new Vector3(width, 0.16f, 13), wall, true);
+            Box(room, "Left wall", new Vector3(-3.45f, height / 2, 0.5f), new Vector3(0.15f, height, 13), wall, true);
+            Box(room, "Right wall", new Vector3(3.45f, height / 2, 0.5f), new Vector3(0.15f, height, 13), wall, true);
+            Box(room, "Entrance wall", new Vector3(0, height / 2, -6), new Vector3(width, height, 0.15f), wall, true);
+            Box(room, "End wall", new Vector3(0, height / 2, 7), new Vector3(width, height, 0.15f), wall, true);
+            foreach (float x in new[] { -3.35f, 3.35f })
+                Box(room, "Baseboard", new Vector3(x, 0.14f, 0.5f), new Vector3(0.06f, 0.23f, 12.8f), trim);
+
+            // Three wall sections leave two full-height door openings.
+            const float partitionZ = 0.8f, doorWidth = 1.22f, doorHeight = 2.1f;
+            foreach (var span in new[] { new Vector2(-3.4f, -2.61f), new Vector2(-1.39f, 1.39f), new Vector2(2.61f, 3.4f) })
+                Box(room, "Partition", new Vector3((span.x + span.y) / 2, height / 2, partitionZ),
+                    new Vector3(span.y - span.x, height, 0.18f), wall, true);
+            foreach (float x in new[] { -2f, 2f })
+                Box(room, "Door lintel", new Vector3(x, (height + doorHeight) / 2, partitionZ),
+                    new Vector3(doorWidth, height - doorHeight, 0.18f), wall, true);
+
+            AddDoor(room, -2f, partitionZ, doorWidth, doorHeight, 1, "508E89");
+            AddDoor(room, 2f, partitionZ, doorWidth, doorHeight, 2, "A67850");
+            Label(room, "OFFICE 04", new Vector3(0, 1.7f, partitionZ - 0.11f), 0.09f, trim);
+            Label(room, "TEST AREA", new Vector3(0, 1.4f, partitionZ - 0.11f), 0.042f, trim);
+
+            for (int i = 0; i < 6; i++)
+            {
+                float z = -5.1f + i * 2.1f;
+                Box(room, "Ceiling light", new Vector3(0, height - 0.025f, z), new Vector3(1.1f, 0.045f, 0.55f), "FFF0C4");
+                Box(room, "Floor seam", new Vector3(0, 0.003f, z), new Vector3(6.6f, 0.004f, 0.025f), trim);
+            }
+            Box(room, "End panel", new Vector3(0, 1.45f, 6.9f), new Vector3(2.3f, 1.1f, 0.08f), trim);
+            Label(room, "End of test area", new Vector3(0, 1.45f, 6.84f), 0.075f, "FFF0C4");
+        }
+
+        private void AddDoor(Transform parent, float centerX, float z, float width, float height, int number, string color)
+        {
+            var hinge = new GameObject("Door " + number).transform;
+            hinge.SetParent(parent, false);
+            hinge.localPosition = new Vector3(centerX - width / 2, 0, z);
+            var door = hinge.gameObject.AddComponent<SwingDoor>();
+            var action = hinge.gameObject.AddComponent<OfficeAction>();
+            action.Configure("Open / close door " + number, () =>
+            {
+                bool open = !door.IsOpen;
+                door.SetOpen(open);
+                if (open) choice = number;
+                Say(open ? "Door " + number + " opened." : "Door " + number + " closed.");
+            });
+            Box(hinge, "Door panel", new Vector3(width / 2, height / 2, 0),
+                new Vector3(width - 0.035f, height - 0.025f, 0.07f), color, true);
+            Box(hinge, "Handle", new Vector3(width - 0.16f, 1.04f, -0.07f),
+                new Vector3(0.08f, 0.1f, 0.09f), "F1D6A4");
+            Label(hinge, number.ToString(), new Vector3(width / 2, 1.65f, -0.045f), 0.075f, "FFF0C4");
+        }
+    }
+}

@@ -18,3 +18,7 @@ MemoryCaptures/
 .DS_Store
 Assets/ThirdPartyGameData/
 LocalGameData/
+
+/Dependencies/
+/Builds/
+/.utmp/
