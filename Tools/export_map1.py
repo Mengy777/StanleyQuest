@@ -35,13 +35,14 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--areas", nargs="+", type=int, default=[1, 2],
                         help="Map 1 area numbers to export, in traversal order")
+    parser.add_argument("--menu-pc", action="store_true", help="Export the original PC menu office background")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     textures = args.output / "Textures"
     textures.mkdir(exist_ok=True)
     lightmap_dir = args.output / "Lightmaps"
     lightmap_dir.mkdir(exist_ok=True)
-    env = UnityPy.load(str(args.data / "level3"))
+    env = UnityPy.load(str(args.data / ("level2" if args.menu_pc else "level3")))
     readers = {o.path_id: o for o in env.objects}
     transforms, objects = {}, {}
     for obj in env.objects:
@@ -64,6 +65,8 @@ def main():
                 return mesh_ids[key]
             # Each face uses an outward normal and two perpendicular axes.
             faces = [((0, 0, -1), (1, 0, 0), (0, -1, 0))]
+            if path_id == 10209:  # Unity's 10 x 10 plane
+                faces = [((0, 1, 0), (10, 0, 0), (0, 0, -10))]
             if path_id == 10202:
                 faces += [((0, 0, 1), (1, 0, 0), (0, 1, 0)),
                           ((1, 0, 0), (0, 0, -1), (0, 1, 0)),
@@ -93,7 +96,7 @@ def main():
         def mesh_id(ptr):
             if not ptr or not ptr.m_PathID:
                 return -1
-            if ptr.m_FileID and ptr.m_PathID in (10202, 10210):
+            if ptr.m_FileID and ptr.m_PathID in (10202, 10209, 10210):
                 external = ptr.assetsfile.externals[ptr.m_FileID - 1]
                 if "unity default resources" in external.path.lower():
                     return builtin_mesh(ptr.m_PathID)
@@ -216,10 +219,10 @@ def main():
                 warnings["material: " + type(exc).__name__] += 1
                 return -1
 
-        def visit(transform_id, parent):
+        def visit(transform_id, parent, force_active=False):
             t = transforms[transform_id]
             go = objects[t.m_GameObject.m_PathID]
-            if not go.m_IsActive:
+            if not go.m_IsActive and not force_active:
                 return
             index = len(nodes)
             q = t.m_LocalRotation
@@ -296,19 +299,28 @@ def main():
                 if child.m_FileID == 0 and child.m_PathID in transforms:
                     visit(child.m_PathID, index)
 
-        roots = {}
-        for tid, t in transforms.items():
-            name = objects[t.m_GameObject.m_PathID].m_Name
-            match = re.match(r"Area_(\d+)_", name)
-            if match and int(match.group(1)) in args.areas and not t.m_Father.m_PathID:
-                area = int(match.group(1))
-                if area in roots:
-                    raise RuntimeError(f"Ambiguous Map 1 area {area}")
-                roots[area] = tid
-        if set(roots) != set(args.areas) or len(set(args.areas)) != len(args.areas):
-            raise RuntimeError("Requested Map 1 areas were missing or duplicated")
-        for area in args.areas:
-            visit(roots[area], -1)
+        if args.menu_pc:
+            names = ("Menu_StanleysOffice_DYNAMIC", "Menu_StanleysOffice_STATIC")
+            roots = {objects[t.m_GameObject.m_PathID].m_Name: tid for tid, t in transforms.items()
+                     if objects[t.m_GameObject.m_PathID].m_Name in names}
+            if set(roots) != set(names):
+                raise RuntimeError("Original PC menu office groups were not found")
+            for name in names:
+                visit(roots[name], -1, force_active=True)
+        else:
+            roots = {}
+            for tid, t in transforms.items():
+                name = objects[t.m_GameObject.m_PathID].m_Name
+                match = re.match(r"Area_(\d+)_", name)
+                if match and int(match.group(1)) in args.areas and not t.m_Father.m_PathID:
+                    area = int(match.group(1))
+                    if area in roots:
+                        raise RuntimeError(f"Ambiguous Map 1 area {area}")
+                    roots[area] = tid
+            if set(roots) != set(args.areas) or len(set(args.areas)) != len(args.areas):
+                raise RuntimeError("Requested Map 1 areas were missing or duplicated")
+            for area in args.areas:
+                visit(roots[area], -1)
 
     result = dict(nodes=nodes, meshes=meshes, materials=materials, lightmaps=lightmaps)
     (args.output / "map.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")

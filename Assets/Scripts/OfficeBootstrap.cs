@@ -130,6 +130,7 @@ namespace OfficeQuest
             view.farClipPlane = 60f;
             view.clearFlags = CameraClearFlags.SolidColor;
             view.backgroundColor = new Color(0.12f, 0.18f, 0.22f);
+            view.cullingMask &= ~((1 << MenuBackdrop.Layer) | (1 << MenuBackdrop.OverlayLayer));
             head.gameObject.AddComponent<AudioListener>();
             leftHand = MakeHand("Left hand", true);
             rightHand = MakeHand("Right hand", false);
@@ -271,10 +272,10 @@ namespace OfficeQuest
                     Ray menuRay = new Ray(aim.position, aim.forward);
                     if (!xr && Mouse.current != null)
                         menuRay = view.ScreenPointToRay(Mouse.current.position.ReadValue());
-                    menu.Tick(menuRay, interact);
+                    Vector3 menuEnd = menu.Tick(menuRay, interact);
                     pointer.enabled = xr;
                     pointer.SetPosition(0, menuRay.origin);
-                    pointer.SetPosition(1, menuRay.GetPoint(2.2f));
+                    pointer.SetPosition(1, menuEnd);
                     if (subtitleUntil > Time.time) subtitleUntil += Time.deltaTime;
                     return;
                 }

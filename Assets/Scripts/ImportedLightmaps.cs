@@ -16,11 +16,14 @@ namespace OfficeQuest
 
         [SerializeField] private Texture2D[] textures;
         [SerializeField] private Binding[] bindings;
+        [SerializeField] private bool append;
+        private bool installed;
 
-        public void Configure(Texture2D[] maps, Binding[] renderers)
+        public void Configure(Texture2D[] maps, Binding[] renderers, bool appendToScene = false)
         {
             textures = maps;
             bindings = renderers;
+            append = appendToScene;
             Apply();
         }
 
@@ -28,17 +31,21 @@ namespace OfficeQuest
 
         private void Apply()
         {
-            if (textures == null || textures.Length == 0 || bindings == null) return;
-            var maps = new LightmapData[textures.Length];
-            for (int i = 0; i < maps.Length; i++) maps[i] = new LightmapData { lightmapColor = textures[i] };
+            if (installed || textures == null || textures.Length == 0 || bindings == null) return;
+            var existing = append ? LightmapSettings.lightmaps : Array.Empty<LightmapData>();
+            int offset = existing.Length;
+            var maps = new LightmapData[offset + textures.Length];
+            Array.Copy(existing, maps, offset);
+            for (int i = 0; i < textures.Length; i++) maps[offset + i] = new LightmapData { lightmapColor = textures[i] };
             LightmapSettings.lightmapsMode = LightmapsMode.NonDirectional;
             LightmapSettings.lightmaps = maps;
             foreach (Binding binding in bindings)
             {
-                if (binding.renderer == null || binding.index < 0 || binding.index >= maps.Length) continue;
-                binding.renderer.lightmapIndex = binding.index;
+                if (binding.renderer == null || binding.index < 0 || binding.index >= textures.Length) continue;
+                binding.renderer.lightmapIndex = offset + binding.index;
                 binding.renderer.lightmapScaleOffset = binding.scaleOffset;
             }
+            installed = true;
         }
     }
 }

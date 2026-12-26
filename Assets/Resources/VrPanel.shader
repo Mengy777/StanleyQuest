@@ -1,6 +1,6 @@
 Shader "OfficeQuest/VrPanel"
 {
-    Properties { _Color ("Color", Color) = (1,1,1,1) }
+    Properties { _Color ("Color", Color) = (1,1,1,1) _MainTex ("Texture", 2D) = "white" {} }
     SubShader
     {
         Tags { "Queue"="Overlay" "RenderType"="Transparent" }
@@ -15,8 +15,9 @@ Shader "OfficeQuest/VrPanel"
             #pragma fragment frag
             #pragma multi_compile_instancing
             #include "UnityCG.cginc"
-            struct appdata { float4 vertex : POSITION; UNITY_VERTEX_INPUT_INSTANCE_ID };
-            struct v2f { float4 pos : SV_POSITION; UNITY_VERTEX_OUTPUT_STEREO };
+            sampler2D _MainTex;
+            struct appdata { float4 vertex : POSITION; float2 uv : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
+            struct v2f { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; UNITY_VERTEX_OUTPUT_STEREO };
             fixed4 _Color;
             v2f vert(appdata v)
             {
@@ -24,9 +25,10 @@ Shader "OfficeQuest/VrPanel"
                 UNITY_SETUP_INSTANCE_ID(v);
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
                 o.pos = UnityObjectToClipPos(v.vertex);
+                o.uv = v.uv;
                 return o;
             }
-            fixed4 frag(v2f i) : SV_Target { return _Color; }
+            fixed4 frag(v2f i) : SV_Target { return _Color * tex2D(_MainTex, i.uv); }
             ENDCG
         }
     }

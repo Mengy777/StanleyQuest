@@ -12,7 +12,6 @@ public static class StanleyMapImporter
 {
     public const string Root = "Assets/ThirdPartyGameData/Map1";
     public const string ScenePath = Root + "/Map1VR.unity";
-    private const string BankPath = Root + "/GeneratedMapAssets.asset";
 
     [Serializable] private sealed class MapData
     {
@@ -69,16 +68,36 @@ public static class StanleyMapImporter
         public Vector4 lightmapST;
     }
 
+    public const string MenuRoot = "Assets/ThirdPartyGameData/MenuPC";
+
     [MenuItem("StanleyQuest/Import local Map 1")]
     public static void Import()
     {
-        string jsonPath = Root + "/map.json";
-        if (!File.Exists(jsonPath) || !File.Exists(Root + "/meshes.bytes"))
+        if (!File.Exists(Root + "/map.json") || !File.Exists(Root + "/meshes.bytes"))
             throw new FileNotFoundException("Export the local Map 1 data first.");
         if (!Application.isBatchMode && !EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
             throw new OperationCanceledException("Import canceled.");
-
         AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+        var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+        CreateGeometry(Root, false);
+        if (File.Exists(MenuRoot + "/map.json") && File.Exists(MenuRoot + "/meshes.bytes"))
+        {
+            var backdrop = CreateGeometry(MenuRoot, true);
+            backdrop.AddComponent<MenuBackdrop>().Configure();
+            backdrop.SetActive(false);
+        }
+        var player = new GameObject("VR player").AddComponent<OfficeBootstrap>();
+        player.ConfigureImportedEnvironment(new Vector3(-17.36f, 0, -22.56f) * 2f, 0);
+        if (!EditorSceneManager.SaveScene(scene, ScenePath))
+            throw new Exception("Could not save local Map 1 scene.");
+        AssetDatabase.SaveAssets();
+        Debug.Log("[StanleyMapImporter] Local Map 1 imported.");
+    }
+
+    private static GameObject CreateGeometry(string rootPath, bool menu)
+    {
+        string jsonPath = rootPath + "/map.json";
+        string bankPath = rootPath + "/GeneratedMapAssets.asset";
         var data = JsonUtility.FromJson<MapData>(File.ReadAllText(jsonPath));
         if (data == null || data.meshes.Length == 0 || data.nodes.Length == 0)
             throw new InvalidDataException("Map data is empty.");
@@ -86,7 +105,7 @@ public static class StanleyMapImporter
         var lightmaps = new List<Texture2D>();
         foreach (string name in data.lightmaps ?? Array.Empty<string>())
         {
-            string path = Root + "/Lightmaps/" + name;
+            string path = rootPath + "/Lightmaps/" + name;
             var importer = AssetImporter.GetAtPath(path) as TextureImporter;
             if (importer == null) throw new FileNotFoundException("Missing lightmap: " + path);
             if (importer.textureType != TextureImporterType.Default || importer.sRGBTexture)
@@ -107,10 +126,10 @@ public static class StanleyMapImporter
         }
 
         // This bank is generated from the local export and can be recreated.
-        if (AssetDatabase.LoadAssetAtPath<Mesh>(BankPath) != null)
-            AssetDatabase.DeleteAsset(BankPath);
+        if (AssetDatabase.LoadAssetAtPath<Mesh>(bankPath) != null)
+            AssetDatabase.DeleteAsset(bankPath);
         var meshes = new Mesh[data.meshes.Length];
-        using (var stream = File.OpenRead(Root + "/meshes.bytes"))
+        using (var stream = File.OpenRead(rootPath + "/meshes.bytes"))
         using (var reader = new BinaryReader(stream))
         {
             for (int i = 0; i < meshes.Length; i++)
@@ -157,8 +176,8 @@ public static class StanleyMapImporter
                 meshes[i] = mesh;
             }
         }
-        AssetDatabase.CreateAsset(meshes[0], BankPath);
-        for (int i = 1; i < meshes.Length; i++) AssetDatabase.AddObjectToAsset(meshes[i], BankPath);
+        AssetDatabase.CreateAsset(meshes[0], bankPath);
+        for (int i = 1; i < meshes.Length; i++) AssetDatabase.AddObjectToAsset(meshes[i], bankPath);
 
         var shader = Shader.Find("Standard");
         if (shader == null) throw new Exception("Built-in Standard shader is unavailable.");
@@ -173,7 +192,7 @@ public static class StanleyMapImporter
             ConfigureRenderMode(material, spec.mode, spec.cutoff);
             if (!string.IsNullOrEmpty(spec.texture))
             {
-                var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(Root + "/Textures/" + spec.texture);
+                var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(rootPath + "/Textures/" + spec.texture);
                 if (texture != null)
                 {
                     material.mainTexture = texture;
@@ -181,16 +200,15 @@ public static class StanleyMapImporter
                     material.mainTextureOffset = spec.offset;
                 }
             }
-            AssetDatabase.AddObjectToAsset(material, BankPath);
+            AssetDatabase.AddObjectToAsset(material, bankPath);
             materials[i] = material;
         }
         var fallback = new Material(shader) { name = "Map1 fallback" };
         fallback.color = new Color(0.65f, 0.65f, 0.65f);
-        AssetDatabase.AddObjectToAsset(fallback, BankPath);
+        AssetDatabase.AddObjectToAsset(fallback, bankPath);
         AssetDatabase.SaveAssets();
 
-        var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-        var root = new GameObject("Map 1 local geometry");
+        var root = new GameObject(menu ? "Original PC menu office" : "Map 1 local geometry");
         // The source map's door height is about 1.11 units. Convert to human scale.
         root.transform.localScale = Vector3.one * 2f;
         var objects = new GameObject[data.nodes.Length];
@@ -201,6 +219,7 @@ public static class StanleyMapImporter
             var node = data.nodes[i];
             var obj = new GameObject(node.name);
             objects[i] = obj;
+            if (menu) obj.layer = MenuBackdrop.Layer;
             obj.transform.SetParent(node.parent < 0 ? root.transform : objects[node.parent].transform, false);
             obj.transform.localPosition = node.position;
             obj.transform.localRotation = node.rotation;
@@ -214,7 +233,7 @@ public static class StanleyMapImporter
                 obj.SetActive(false);
                 continue;
             }
-            if (!string.IsNullOrEmpty(node.storyCue) && node.cueSize.sqrMagnitude > 0)
+            if (!menu && !string.IsNullOrEmpty(node.storyCue) && node.cueSize.sqrMagnitude > 0)
             {
                 var trigger = obj.AddComponent<BoxCollider>();
                 trigger.center = node.cueCenter;
@@ -244,7 +263,7 @@ public static class StanleyMapImporter
                     lightmapBindings.Add(new ImportedLightmaps.Binding
                     { renderer = renderer, index = node.lightmap, scaleOffset = node.lightmapST });
             }
-            foreach (var col in node.colliders ?? Array.Empty<ColliderSpec>())
+            foreach (var col in menu ? Array.Empty<ColliderSpec>() : node.colliders ?? Array.Empty<ColliderSpec>())
             {
                 switch (col.kind)
                 {
@@ -271,7 +290,7 @@ public static class StanleyMapImporter
                         break;
                 }
             }
-            if (node.door) obj.AddComponent<ImportedHingedDoor>();
+            if (!menu && node.door) obj.AddComponent<ImportedHingedDoor>();
         }
 
         // Limit dynamic lights for the standalone headset.
@@ -279,7 +298,7 @@ public static class StanleyMapImporter
         var spawn = new Vector3(-17.36f, 0, -22.56f) * 2f;
         var lights = Enumerable.Range(0, objects.Length)
             .Where(i => data.nodes[i].light != null && data.nodes[i].light.range > 0)
-            .OrderBy(i => (objects[i].transform.position - spawn).sqrMagnitude).Take(lightmaps.Count > 0 ? 0 : 12);
+            .OrderBy(i => (objects[i].transform.position - spawn).sqrMagnitude).Take(menu ? 24 : (lightmaps.Count > 0 ? 0 : 12));
         foreach (int i in lights)
         {
             var spec = data.nodes[i].light;
@@ -292,7 +311,10 @@ public static class StanleyMapImporter
             light.spotAngle = Mathf.Clamp(spec.spotAngle, 15f, 150f);
             light.renderMode = LightRenderMode.ForceVertex;
             light.shadows = LightShadows.None;
+            light.cullingMask = menu ? 1 << MenuBackdrop.Layer : ~(1 << MenuBackdrop.Layer);
         }
+        if (!menu)
+        {
         RenderSettings.ambientMode = AmbientMode.Flat;
         RenderSettings.ambientLight = lightmaps.Count > 0 ? new Color(.35f, .35f, .35f) : new Color(.65f, .65f, .65f);
         var fill = new GameObject("VR fill light").AddComponent<Light>();
@@ -300,13 +322,10 @@ public static class StanleyMapImporter
         fill.transform.rotation = Quaternion.Euler(50, -30, 0);
         fill.intensity = lightmaps.Count > 0 ? .2f : .65f;
         fill.shadows = LightShadows.None;
-        var player = new GameObject("VR player").AddComponent<OfficeBootstrap>();
-        player.ConfigureImportedEnvironment(spawn, 0);
-        root.AddComponent<ImportedLightmaps>().Configure(lightmaps.ToArray(), lightmapBindings.ToArray());
-        if (!EditorSceneManager.SaveScene(scene, ScenePath))
-            throw new Exception("Could not save local Map 1 scene.");
-        AssetDatabase.SaveAssets();
-        Debug.Log("[StanleyMapImporter] Local Map 1 imported.");
+        fill.cullingMask = ~(1 << MenuBackdrop.Layer);
+        }
+        root.AddComponent<ImportedLightmaps>().Configure(lightmaps.ToArray(), lightmapBindings.ToArray(), menu);
+        return root;
     }
 
     private static bool IsInvisibleToolMaterial(string name)

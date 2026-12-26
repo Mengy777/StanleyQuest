@@ -33,7 +33,7 @@ StanleyQuest разрабатывается на Unity с использован
 
 Добавлены объёмные кисти с суставами, ногтями и анимацией пальцев от кнопок контроллера. Отслеживание голых рук пока не реализовано. В двух зонах исходной карты работают пробные русские субтитры. Текст адаптирован для прототипа, оригинальная озвучка пока отсутствует.
 
-Добавлено VR-меню с запуском, настройками субтитров, поворота и скорости ходьбы. Меню открывается кнопкой Y или B. Подсказки и субтитры используют компактные панели с текстом фиксированного размера. Импорт карты также переносит вторые UV и запечённое освещение. Отображение этих изменений на Quest 3S требует проверки.
+Добавлено VR-меню на основе оригинальной сцены офиса из ПК-версии. Оно содержит запуск, настройки и сведения о порте. Меню открывается кнопкой Y или B. Подсказки и субтитры используют компактные панели с текстом заданного размера. Импорт карты также переносит вторые UV и запечённое освещение. Отображение этих изменений на Quest 3S требует проверки.
 
 ## Запуск из исходников
 
@@ -52,6 +52,8 @@ StanleyQuest разрабатывается на Unity с использован
 ```powershell
 python -m pip install -r Tools/requirements-map-import.txt
 python Tools/export_map1.py --data "GAME_DATA" --output "Assets/ThirdPartyGameData/Map1" --areas 1 2 3 4 5 6
+python Tools/export_map1.py --data "GAME_DATA" --output "Assets/ThirdPartyGameData/MenuPC" --menu-pc
+python Tools/export_menu_font.py --data "GAME_DATA" --output "Assets/ThirdPartyGameData/Resources/Fonts"
 ```
 
 В Unity используйте `StanleyQuest > Import local Map 1`, затем `StanleyQuest > Build local Map 1 Android APK`. APK сохраняется в `Builds/Android/StanleyQuest-Map1-Dev.apk`.

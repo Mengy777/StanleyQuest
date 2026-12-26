@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Text;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -8,33 +9,43 @@ namespace OfficeQuest
     public sealed class VrText : MonoBehaviour
     {
         private const int FontSize = 64;
-        private static Material glyphMaterial;
+        private static readonly Dictionary<Font, Material> glyphMaterials = new Dictionary<Font, Material>();
+        private static readonly HashSet<Font> preparedFonts = new HashSet<Font>();
         private Font font;
         private Mesh mesh;
         private MeshRenderer meshRenderer;
         private float width, height;
-        private bool leftAligned, dirty;
+        private bool leftAligned, dirty, autoWrap;
+        private bool displayFont;
         private int maxLines;
         private Color color;
         private string value = "";
 
         public static VrText Create(Transform parent, Vector3 position, float width, float height,
-            Color color, bool leftAligned = false, int maxLines = 1)
+            Color color, bool leftAligned = false, int maxLines = 1, bool autoWrap = true, bool displayFont = false)
         {
             var obj = new GameObject("VR text");
             obj.transform.SetParent(parent, false);
             obj.transform.localPosition = position;
             var text = obj.AddComponent<VrText>();
-            text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            text.font = displayFont ? Resources.Load<Font>("Fonts/LeagueGothic-Regular") : null;
+            if (text.font == null) text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            PrepareFont(text.font);
             text.width = width;
             text.height = height;
             text.color = color;
             text.leftAligned = leftAligned;
             text.maxLines = Mathf.Max(1, maxLines);
+            text.autoWrap = autoWrap;
+            text.displayFont = displayFont && text.font != null;
             text.mesh = new Mesh { name = "VR glyphs" };
             obj.AddComponent<MeshFilter>().sharedMesh = text.mesh;
             text.meshRenderer = obj.AddComponent<MeshRenderer>();
-            if (glyphMaterial == null) glyphMaterial = new Material(Resources.Load<Shader>("VrGlyph"));
+            if (!glyphMaterials.TryGetValue(text.font, out Material glyphMaterial))
+            {
+                glyphMaterial = new Material(Resources.Load<Shader>("VrGlyph"));
+                glyphMaterials.Add(text.font, glyphMaterial);
+            }
             glyphMaterial.mainTexture = text.font.material.mainTexture;
             text.meshRenderer.sharedMaterial = glyphMaterial;
             text.meshRenderer.shadowCastingMode = ShadowCastingMode.Off;
@@ -48,6 +59,26 @@ namespace OfficeQuest
             if (value == text) return;
             value = text;
             dirty = true;
+        }
+
+        public void SetColor(Color next)
+        {
+            if (color == next) return;
+            color = next;
+            dirty = true;
+        }
+
+        public void BuildNow() { if (dirty && font != null && mesh != null) Rebuild(); }
+
+        private static void PrepareFont(Font target)
+        {
+            if (target == null || preparedFonts.Contains(target)) return;
+            var characters = new StringBuilder();
+            for (int i = 32; i <= 126; i++) characters.Append((char)i);
+            for (int i = 160; i <= 255; i++) characters.Append((char)i);
+            for (int i = 0x400; i <= 0x45f; i++) characters.Append((char)i);
+            target.RequestCharactersInTexture(characters.ToString(), FontSize, FontStyle.Normal);
+            preparedFonts.Add(target);
         }
 
         private void OnEnable() => Font.textureRebuilt += FontRebuilt;
@@ -68,7 +99,7 @@ namespace OfficeQuest
         {
             dirty = false;
             if (value.Length == 0) { mesh.Clear(); return; }
-            font.RequestCharactersInTexture(value + " ?", FontSize, FontStyle.Normal);
+            PrepareFont(font);
             var lines = new List<string>();
             float limit = Mathf.Max(1, width / height) * FontSize * 0.82f * maxLines;
             foreach (string paragraph in value.Split('\n'))
@@ -77,7 +108,7 @@ namespace OfficeQuest
                 foreach (string word in paragraph.Split(' '))
                 {
                     string candidate = line.Length == 0 ? word : line + " " + word;
-                    if (line.Length > 0 && Measure(candidate) > limit)
+                    if (autoWrap && line.Length > 0 && Measure(candidate) > limit)
                     { lines.Add(line); line = word; }
                     else line = candidate;
                 }
@@ -91,7 +122,7 @@ namespace OfficeQuest
             float minY = float.PositiveInfinity, maxY = float.NegativeInfinity;
             for (int row = 0; row < lines.Count; row++)
             {
-                float x = 0, y = -row * FontSize * 1.18f;
+                float x = 0, y = -row * FontSize * (displayFont ? .86f : 1.18f);
                 foreach (char c in lines[row])
                 {
                     if (!font.GetCharacterInfo(c, out CharacterInfo g, FontSize, FontStyle.Normal)) continue;
@@ -118,8 +149,11 @@ namespace OfficeQuest
             mesh.Clear();
             mesh.SetVertices(vertices); mesh.SetUVs(0, uv); mesh.SetColors(colors);
             mesh.SetTriangles(triangles, 0); mesh.RecalculateBounds();
-            glyphMaterial.mainTexture = font.material.mainTexture;
-            meshRenderer.sharedMaterial = glyphMaterial;
+            if (glyphMaterials.TryGetValue(font, out Material glyphMaterial))
+            {
+                glyphMaterial.mainTexture = font.material.mainTexture;
+                meshRenderer.sharedMaterial = glyphMaterial;
+            }
         }
     }
 }

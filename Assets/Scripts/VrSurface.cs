@@ -34,6 +34,7 @@ namespace OfficeQuest
                 quad = new Mesh { name = "VR panel quad" };
                 quad.vertices = new[] { new Vector3(-.5f, -.5f), new Vector3(.5f, -.5f),
                     new Vector3(.5f, .5f), new Vector3(-.5f, .5f) };
+                quad.uv = new[] { Vector2.zero, Vector2.right, Vector2.one, Vector2.up };
                 quad.triangles = new[] { 0, 2, 1, 0, 3, 2 };
                 quad.RecalculateBounds();
             }
