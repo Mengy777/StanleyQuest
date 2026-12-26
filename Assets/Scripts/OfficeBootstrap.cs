@@ -13,7 +13,8 @@ namespace OfficeQuest
         private HandVisual leftVisual, rightVisual;
         private Camera view;
         private CharacterController body;
-        private TextMesh subtitle, hint;
+        private VrHud hud;
+        private VrMainMenu menu;
         private LineRenderer pointer;
         private OfficeAction focused;
         private readonly List<SwingDoor> doors = new List<SwingDoor>();
@@ -24,7 +25,8 @@ namespace OfficeQuest
         private AudioSource audioSource;
         private AudioClip clickSound;
         private float yaw, pitch, subtitleUntil, turnCooldown;
-        private bool floorOrigin, previousLeft, previousRight;
+        private string currentSubtitle = "";
+        private bool floorOrigin, previousLeft, previousRight, previousMenu, menuStarted;
         [SerializeField] private bool importedEnvironment;
         [SerializeField] private Vector3 spawnPosition = new Vector3(0, 0, -4.5f);
         [SerializeField] private float spawnYaw;
@@ -143,8 +145,12 @@ namespace OfficeQuest
             pointer.material.SetColor("_Color", new Color(0.6f, 1f, 0.92f));
             pointer.startColor = new Color(0.6f, 1f, 0.92f, 0.85f);
             pointer.endColor = new Color(0.6f, 1f, 0.92f, 0.6f);
-            subtitle = Label(head, "", new Vector3(0, -0.39f, 1.45f), 0.035f, "FFF1D6");
-            hint = Label(head, "", new Vector3(0, -0.48f, 1.45f), 0.024f, "80E1D2");
+            hud = new VrHud(head);
+            if (importedEnvironment)
+            {
+                menu = gameObject.AddComponent<VrMainMenu>();
+                menu.Initialize();
+            }
             audioSource = gameObject.AddComponent<AudioSource>();
             audioSource.playOnAwake = false;
             audioSource.spatialBlend = 0f;
@@ -171,6 +177,7 @@ namespace OfficeQuest
             bool xr = XRSettings.isDeviceActive && hmd.isValid;
             Vector2 movement = Vector2.zero;
             bool interact = false;
+            bool toggleMenu = false;
             Transform aim = head;
 
             if (xr)
@@ -201,13 +208,17 @@ namespace OfficeQuest
                 right.TryGetFeatureValue(CommonUsages.primary2DAxis, out Vector2 turn);
                 turnCooldown -= Time.deltaTime;
                 if (Mathf.Abs(turn.x) < 0.3f) turnCooldown = 0;
-                if (Mathf.Abs(turn.x) > 0.7f && turnCooldown <= 0)
+                if ((menu == null || !menu.IsOpen) && Mathf.Abs(turn.x) > 0.7f && turnCooldown <= 0)
                 {
                     TurnAroundHead(Mathf.Sign(turn.x) * 30f);
                     turnCooldown = 0.35f;
                 }
                 left.TryGetFeatureValue(CommonUsages.triggerButton, out bool lt);
                 right.TryGetFeatureValue(CommonUsages.triggerButton, out bool rt);
+                left.TryGetFeatureValue(CommonUsages.secondaryButton, out bool ly);
+                right.TryGetFeatureValue(CommonUsages.secondaryButton, out bool rb);
+                toggleMenu = (ly || rb) && !previousMenu;
+                previousMenu = ly || rb;
                 interact = (lt && !previousLeft) || (rt && !previousRight);
                 aim = right.isValid ? rightHand : left.isValid ? leftHand : head;
                 previousLeft = lt;
@@ -224,7 +235,8 @@ namespace OfficeQuest
                     movement.x = (keys.dKey.isPressed ? 1 : 0) - (keys.aKey.isPressed ? 1 : 0);
                     movement.y = (keys.wKey.isPressed ? 1 : 0) - (keys.sKey.isPressed ? 1 : 0);
                     interact = keys.eKey.wasPressedThisFrame;
-                    if (keys.escapeKey.wasPressedThisFrame) Cursor.lockState = CursorLockMode.None;
+                    toggleMenu = keys.escapeKey.wasPressedThisFrame;
+                    if (toggleMenu) Cursor.lockState = CursorLockMode.None;
                 }
                 if (mouse != null)
                 {
@@ -242,13 +254,39 @@ namespace OfficeQuest
                 head.localRotation = Quaternion.Euler(pitch, 0, 0);
             }
 
+            if (menu != null)
+            {
+                if (!menuStarted && (xr || !Application.isMobilePlatform))
+                {
+                    menuStarted = true;
+                    menu.Open(head);
+                }
+                else if (menuStarted && toggleMenu)
+                {
+                    if (menu.IsOpen) menu.Close(); else menu.Open(head);
+                }
+                if (menu.IsOpen)
+                {
+                    hud.Hide();
+                    Ray menuRay = new Ray(aim.position, aim.forward);
+                    if (!xr && Mouse.current != null)
+                        menuRay = view.ScreenPointToRay(Mouse.current.position.ReadValue());
+                    menu.Tick(menuRay, interact);
+                    pointer.enabled = xr;
+                    pointer.SetPosition(0, menuRay.origin);
+                    pointer.SetPosition(1, menuRay.GetPoint(2.2f));
+                    if (subtitleUntil > Time.time) subtitleUntil += Time.deltaTime;
+                    return;
+                }
+            }
+
             Vector3 forward = Vector3.ProjectOnPlane(head.forward, Vector3.up).normalized;
             if (forward.sqrMagnitude < 0.01f) forward = rig.forward;
             Vector3 rightDir = Vector3.Cross(Vector3.up, forward);
             body.center = new Vector3(head.localPosition.x, 0.85f, head.localPosition.z);
             Vector3 step = (forward * movement.y + rightDir * movement.x);
             if (step.magnitude > 1) step.Normalize();
-            body.Move((step * 1.65f + Vector3.down * 0.4f) * Time.deltaTime);
+            body.Move((step * (menu != null ? menu.WalkSpeed : 1.65f) + Vector3.down * 0.4f) * Time.deltaTime);
             Vector3 origin = aim.position;
             Vector3 end = origin + aim.forward * 4f;
             focused = null;
@@ -260,17 +298,25 @@ namespace OfficeQuest
             pointer.enabled = xr || Cursor.lockState == CursorLockMode.Locked;
             pointer.SetPosition(0, origin);
             pointer.SetPosition(1, end);
-            hint.text = focused != null ? (xr ? "Trigger  /  " : "E  /  ") + focused.Prompt : "";
+            hud.SetHint(focused != null ? (xr ? "Триггер  ·  " : "E  ·  ") +
+                (importedEnvironment ? "Открыть / закрыть дверь" : focused.Prompt) : "");
             if (interact && focused != null)
             {
                 audioSource.PlayOneShot(clickSound, 0.3f);
                 focused.InvokeAction();
             }
-            if (Time.time > subtitleUntil)
+            if (menu != null && !menu.Subtitles)
+            {
+                storyLines.Clear();
+                hud.SetSubtitle("");
+                subtitleUntil = 0;
+            }
+            else if (Time.time > subtitleUntil)
             {
                 if (storyLines.Count > 0) Say(storyLines.Dequeue());
-                else subtitle.text = "";
+                else hud.SetSubtitle("");
             }
+            else hud.SetSubtitle(currentSubtitle);
         }
 
         private void ApplyPose(UnityEngine.XR.InputDevice device, Transform target)
@@ -306,7 +352,8 @@ namespace OfficeQuest
 
         private void Say(string line)
         {
-            subtitle.text = line;
+            currentSubtitle = line;
+            hud.SetSubtitle(line);
             subtitleUntil = Time.time + Mathf.Max(4f, line.Length * 0.075f);
         }
 

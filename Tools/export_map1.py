@@ -39,6 +39,8 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     textures = args.output / "Textures"
     textures.mkdir(exist_ok=True)
+    lightmap_dir = args.output / "Lightmaps"
+    lightmap_dir.mkdir(exist_ok=True)
     env = UnityPy.load(str(args.data / "level3"))
     readers = {o.path_id: o for o in env.objects}
     transforms, objects = {}, {}
@@ -50,6 +52,9 @@ def main():
 
     mesh_ids, material_ids, texture_ids = {}, {}, {}
     meshes, materials, nodes = [], [], []
+    lightmaps, lightmap_ids = [], {}
+    scene_lightmaps = next((o.read().m_Lightmaps for o in env.objects
+                           if o.type.name == "LightmapSettings"), [])
     warnings = Counter()
 
     with (args.output / "meshes.bytes").open("wb") as stream:
@@ -103,6 +108,7 @@ def main():
                 vertices = handler.m_Vertices or []
                 normals = handler.m_Normals or []
                 uvs = handler.m_UV0 or []
+                uv2 = handler.m_UV1 or []
                 triangles = handler.get_triangles()
                 if not vertices or not any(triangles):
                     mesh_ids[key] = -1
@@ -124,12 +130,16 @@ def main():
                 if has_uv:
                     for uv in uvs:
                         write_array(stream, "f", uv[:2])
+                has_uv2 = len(uv2) == len(vertices)
+                if has_uv2:
+                    for uv in uv2:
+                        write_array(stream, "f", uv[:2])
                 for indices in valid:
                     stream.write(struct.pack("<I", len(indices)))
                     write_array(stream, "I", indices)
                 index = len(meshes)
                 meshes.append(dict(offset=offset, vertexCount=len(vertices),
-                                   subMeshCount=len(valid), normals=has_normals, uv=has_uv))
+                                   subMeshCount=len(valid), normals=has_normals, uv=has_uv, uv2=has_uv2))
                 mesh_ids[key] = index
                 return index
             except Exception as exc:
@@ -155,6 +165,26 @@ def main():
             except Exception as exc:
                 warnings["texture: " + type(exc).__name__] += 1
                 return ""
+
+        def lightmap_id(source_index):
+            if source_index in lightmap_ids:
+                return lightmap_ids[source_index]
+            if not 0 <= source_index < len(scene_lightmaps):
+                return -1
+            try:
+                image = scene_lightmaps[source_index].m_Lightmap.deref().read().image
+                if image is None:
+                    return -1
+                name = "lightmap_%03d.png" % source_index
+                image.save(lightmap_dir / name)
+                index = len(lightmaps)
+                lightmaps.append(name)
+                lightmap_ids[source_index] = index
+                return index
+            except Exception as exc:
+                warnings["lightmap: " + type(exc).__name__] += 1
+                lightmap_ids[source_index] = -1
+                return -1
 
         def material_id(ptr):
             if not ptr or not ptr.m_PathID:
@@ -197,7 +227,8 @@ def main():
                         position=vector(t.m_LocalPosition),
                         rotation=vector(q, "xyzw"), scale=vector(t.m_LocalScale),
                         mesh=-1, materials=[], colliders=[], light=None, door=False,
-                        storyCue="", cueCenter=dict(x=0, y=0, z=0), cueSize=dict(x=0, y=0, z=0))
+                        storyCue="", cueCenter=dict(x=0, y=0, z=0), cueSize=dict(x=0, y=0, z=0),
+                        lightmap=-1, lightmapST=dict(x=1, y=1, z=0, w=0))
             nodes.append(node)
             components = []
             for pair in go.m_Component:
@@ -211,6 +242,9 @@ def main():
                 if renderer.m_Enabled:
                     node["mesh"] = mesh_id(filters[0].read().m_Mesh)
                     node["materials"] = [material_id(p) for p in renderer.m_Materials]
+                    if node["mesh"] >= 0 and meshes[node["mesh"]].get("uv2"):
+                        node["lightmap"] = lightmap_id(renderer.m_LightmapIndex)
+                        node["lightmapST"] = vector(renderer.m_LightmapTilingOffset, "xyzw")
             for component in components:
                 kind = component.type.name
                 if kind not in ("BoxCollider", "SphereCollider", "CapsuleCollider", "MeshCollider", "Light"):
@@ -276,7 +310,7 @@ def main():
         for area in args.areas:
             visit(roots[area], -1)
 
-    result = dict(nodes=nodes, meshes=meshes, materials=materials)
+    result = dict(nodes=nodes, meshes=meshes, materials=materials, lightmaps=lightmaps)
     (args.output / "map.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
     print("Nodes:", len(nodes), "meshes:", len(meshes), "materials:", len(materials),
           "textures:", len(texture_ids), "warnings:", dict(warnings))

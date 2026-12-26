@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using OfficeQuest;
@@ -18,13 +19,14 @@ public static class StanleyMapImporter
         public Node[] nodes;
         public MeshSpec[] meshes;
         public MaterialSpec[] materials;
+        public string[] lightmaps;
     }
 
     [Serializable] private sealed class MeshSpec
     {
         public long offset;
         public int vertexCount, subMeshCount;
-        public bool normals, uv;
+        public bool normals, uv, uv2;
     }
 
     [Serializable] private sealed class MaterialSpec
@@ -63,6 +65,8 @@ public static class StanleyMapImporter
         public bool door;
         public string storyCue;
         public Vector3 cueCenter, cueSize;
+        public int lightmap;
+        public Vector4 lightmapST;
     }
 
     [MenuItem("StanleyQuest/Import local Map 1")]
@@ -78,6 +82,29 @@ public static class StanleyMapImporter
         var data = JsonUtility.FromJson<MapData>(File.ReadAllText(jsonPath));
         if (data == null || data.meshes.Length == 0 || data.nodes.Length == 0)
             throw new InvalidDataException("Map data is empty.");
+
+        var lightmaps = new List<Texture2D>();
+        foreach (string name in data.lightmaps ?? Array.Empty<string>())
+        {
+            string path = Root + "/Lightmaps/" + name;
+            var importer = AssetImporter.GetAtPath(path) as TextureImporter;
+            if (importer == null) throw new FileNotFoundException("Missing lightmap: " + path);
+            if (importer.textureType != TextureImporterType.Default || importer.sRGBTexture)
+            {
+                importer.textureType = TextureImporterType.Default;
+                importer.sRGBTexture = false;
+                importer.wrapMode = TextureWrapMode.Clamp;
+                importer.mipmapEnabled = true;
+                importer.maxTextureSize = 2048;
+                var android = importer.GetPlatformTextureSettings("Android");
+                android.overridden = true;
+                android.maxTextureSize = 2048;
+                android.format = TextureImporterFormat.ASTC_6x6;
+                importer.SetPlatformTextureSettings(android);
+                importer.SaveAndReimport();
+            }
+            lightmaps.Add(AssetDatabase.LoadAssetAtPath<Texture2D>(path));
+        }
 
         // This bank is generated from the local export and can be recreated.
         if (AssetDatabase.LoadAssetAtPath<Mesh>(BankPath) != null)
@@ -109,6 +136,13 @@ public static class StanleyMapImporter
                     for (int n = 0; n < uv.Length; n++)
                         uv[n] = new Vector2(reader.ReadSingle(), reader.ReadSingle());
                     mesh.uv = uv;
+                }
+                if (spec.uv2)
+                {
+                    var uv2 = new Vector2[vertices.Length];
+                    for (int n = 0; n < uv2.Length; n++)
+                        uv2[n] = new Vector2(reader.ReadSingle(), reader.ReadSingle());
+                    mesh.uv2 = uv2;
                 }
                 mesh.subMeshCount = spec.subMeshCount;
                 for (int sub = 0; sub < spec.subMeshCount; sub++)
@@ -161,6 +195,7 @@ public static class StanleyMapImporter
         root.transform.localScale = Vector3.one * 2f;
         var objects = new GameObject[data.nodes.Length];
         var inactiveVariants = new bool[data.nodes.Length];
+        var lightmapBindings = new List<ImportedLightmaps.Binding>();
         for (int i = 0; i < objects.Length; i++)
         {
             var node = data.nodes[i];
@@ -205,6 +240,9 @@ public static class StanleyMapImporter
                 renderer.sharedMaterials = assigned;
                 renderer.shadowCastingMode = ShadowCastingMode.Off;
                 renderer.receiveShadows = false;
+                if (node.lightmap >= 0 && node.lightmap < lightmaps.Count)
+                    lightmapBindings.Add(new ImportedLightmaps.Binding
+                    { renderer = renderer, index = node.lightmap, scaleOffset = node.lightmapST });
             }
             foreach (var col in node.colliders ?? Array.Empty<ColliderSpec>())
             {
@@ -241,7 +279,7 @@ public static class StanleyMapImporter
         var spawn = new Vector3(-17.36f, 0, -22.56f) * 2f;
         var lights = Enumerable.Range(0, objects.Length)
             .Where(i => data.nodes[i].light != null && data.nodes[i].light.range > 0)
-            .OrderBy(i => (objects[i].transform.position - spawn).sqrMagnitude).Take(12);
+            .OrderBy(i => (objects[i].transform.position - spawn).sqrMagnitude).Take(lightmaps.Count > 0 ? 0 : 12);
         foreach (int i in lights)
         {
             var spec = data.nodes[i].light;
@@ -256,14 +294,15 @@ public static class StanleyMapImporter
             light.shadows = LightShadows.None;
         }
         RenderSettings.ambientMode = AmbientMode.Flat;
-        RenderSettings.ambientLight = new Color(0.65f, 0.65f, 0.65f);
+        RenderSettings.ambientLight = lightmaps.Count > 0 ? new Color(.35f, .35f, .35f) : new Color(.65f, .65f, .65f);
         var fill = new GameObject("VR fill light").AddComponent<Light>();
         fill.type = LightType.Directional;
         fill.transform.rotation = Quaternion.Euler(50, -30, 0);
-        fill.intensity = 0.65f;
+        fill.intensity = lightmaps.Count > 0 ? .2f : .65f;
         fill.shadows = LightShadows.None;
         var player = new GameObject("VR player").AddComponent<OfficeBootstrap>();
         player.ConfigureImportedEnvironment(spawn, 0);
+        root.AddComponent<ImportedLightmaps>().Configure(lightmaps.ToArray(), lightmapBindings.ToArray());
         if (!EditorSceneManager.SaveScene(scene, ScenePath))
             throw new Exception("Could not save local Map 1 scene.");
         AssetDatabase.SaveAssets();
