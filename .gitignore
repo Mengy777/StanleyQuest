@@ -17,6 +17,7 @@ MemoryCaptures/
 .idea/
 .DS_Store
 Assets/ThirdPartyGameData/
+/Assets/ThirdPartyGameData.meta
 LocalGameData/
 
 /Dependencies/

@@ -23,8 +23,19 @@ namespace OfficeQuest
         private AudioClip clickSound;
         private float yaw, pitch, subtitleUntil, turnCooldown;
         private bool floorOrigin, previousLeft, previousRight;
+        [SerializeField] private bool importedEnvironment;
+        [SerializeField] private Vector3 spawnPosition = new Vector3(0, 0, -4.5f);
+        [SerializeField] private float spawnYaw;
+        private bool alignedToSpawn;
         private int choice;
         private const float EyeHeight = 1.65f;
+
+        public void ConfigureImportedEnvironment(Vector3 position, float yawDegrees)
+        {
+            importedEnvironment = true;
+            spawnPosition = position;
+            spawnYaw = yawDegrees;
+        }
 
         // Keep the native primitive components in Android builds. CreatePrimitive
         // creates these internally, so the linker cannot infer their use.
@@ -92,7 +103,9 @@ namespace OfficeQuest
         {
             font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             rig = new GameObject("Player rig").transform;
-            rig.position = new Vector3(0, 0, -4.5f);
+            rig.position = spawnPosition;
+            yaw = spawnYaw;
+            rig.rotation = Quaternion.Euler(0, yaw, 0);
             body = rig.gameObject.AddComponent<CharacterController>();
             body.height = 1.7f;
             body.radius = 0.22f;
@@ -126,8 +139,11 @@ namespace OfficeQuest
             audioSource.playOnAwake = false;
             audioSource.spatialBlend = 0f;
             clickSound = MakeClick();
-            BuildRoom();
-            Say("Office 04. Two doors are available. Your choice is entirely yours.");
+            if (!importedEnvironment)
+            {
+                BuildRoom();
+                Say("Office 04. Two doors are available. Your choice is entirely yours.");
+            }
         }
 
         private void Start()
@@ -150,6 +166,13 @@ namespace OfficeQuest
             if (xr)
             {
                 ApplyPose(hmd, head);
+                if (importedEnvironment && !alignedToSpawn)
+                {
+                    rig.rotation = Quaternion.Euler(0, spawnYaw - head.localEulerAngles.y, 0);
+                    Vector3 horizontalPose = new Vector3(head.localPosition.x, 0, head.localPosition.z);
+                    rig.position = spawnPosition - rig.rotation * horizontalPose;
+                    alignedToSpawn = true;
+                }
                 var left = InputDevices.GetDeviceAtXRNode(XRNode.LeftHand);
                 var right = InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
                 leftHand.gameObject.SetActive(left.isValid);

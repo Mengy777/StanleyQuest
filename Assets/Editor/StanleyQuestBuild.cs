@@ -63,20 +63,38 @@ public static class StanleyQuestBuild
     [MenuItem("StanleyQuest/Build Android test APK")]
     public static void BuildAndroid()
     {
+        PrepareScene();
+        BuildScene(ScenePath, "com.stanleyquest.prototype", "StanleyQuest", "StanleyQuest-Prototype.apk");
+    }
+
+    [MenuItem("StanleyQuest/Build local Map 1 Android APK")]
+    public static void BuildMap1Android()
+    {
+        if (AssetDatabase.LoadAssetAtPath<SceneAsset>(StanleyMapImporter.ScenePath) == null)
+            throw new FileNotFoundException("Import local Map 1 first.");
+        BuildScene(StanleyMapImporter.ScenePath, "com.stanleyquest.map1dev", "StanleyQuest Map 1 Dev", "StanleyQuest-Map1-Dev.apk");
+    }
+
+    private static void BuildScene(string scenePath, string identifier, string product, string filename)
+    {
         if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.Android)
             throw new Exception("Switch the active build target to Android first.");
         ConfigureAndroidTools();
-        PrepareScene();
-        PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, "com.stanleyquest.prototype");
+        string previousIdentifier = PlayerSettings.GetApplicationIdentifier(NamedBuildTarget.Android);
+        string previousProduct = PlayerSettings.productName;
+        try
+        {
+        PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, identifier);
+        PlayerSettings.productName = product;
         PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
         PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
         string directory = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Builds", "Android"));
         Directory.CreateDirectory(directory);
-        string apk = Path.Combine(directory, "StanleyQuest-Prototype.apk");
+        string apk = Path.Combine(directory, filename);
         EditorUserBuildSettings.buildAppBundle = false;
         var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
         {
-            scenes = new[] { ScenePath },
+            scenes = new[] { scenePath },
             locationPathName = apk,
             target = BuildTarget.Android,
             options = BuildOptions.Development
@@ -84,5 +102,11 @@ public static class StanleyQuestBuild
         if (report.summary.result != BuildResult.Succeeded)
             throw new Exception("Android build failed: " + report.summary.result + ", errors " + report.summary.totalErrors);
         Debug.Log("[StanleyQuestBuild] APK ready at " + apk);
+        }
+        finally
+        {
+            PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, previousIdentifier);
+            PlayerSettings.productName = previousProduct;
+        }
     }
 }

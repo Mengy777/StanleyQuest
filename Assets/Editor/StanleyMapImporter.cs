@@ -1,0 +1,249 @@
+using System;
+using System.IO;
+using System.Linq;
+using OfficeQuest;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+public static class StanleyMapImporter
+{
+    public const string Root = "Assets/ThirdPartyGameData/Map1";
+    public const string ScenePath = Root + "/Map1VR.unity";
+    private const string BankPath = Root + "/GeneratedMapAssets.asset";
+
+    [Serializable] private sealed class MapData
+    {
+        public Node[] nodes;
+        public MeshSpec[] meshes;
+        public MaterialSpec[] materials;
+    }
+
+    [Serializable] private sealed class MeshSpec
+    {
+        public long offset;
+        public int vertexCount, subMeshCount;
+        public bool normals, uv;
+    }
+
+    [Serializable] private sealed class MaterialSpec
+    {
+        public string name, texture;
+        public Color color;
+        public Vector2 scale, offset;
+    }
+
+    [Serializable] private sealed class ColliderSpec
+    {
+        public string kind;
+        public int mesh, direction;
+        public Vector3 center, size;
+        public float radius, height;
+    }
+
+    [Serializable] private sealed class LightSpec
+    {
+        public int type;
+        public Color color;
+        public float intensity, range, spotAngle;
+    }
+
+    [Serializable] private sealed class Node
+    {
+        public string name;
+        public int parent, mesh;
+        public int[] materials;
+        public Vector3 position, scale;
+        public Quaternion rotation;
+        public ColliderSpec[] colliders;
+        public LightSpec light;
+        public bool door;
+    }
+
+    [MenuItem("StanleyQuest/Import local Map 1")]
+    public static void Import()
+    {
+        string jsonPath = Root + "/map.json";
+        if (!File.Exists(jsonPath) || !File.Exists(Root + "/meshes.bytes"))
+            throw new FileNotFoundException("Export the local Map 1 data first.");
+        if (!Application.isBatchMode && !EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
+            throw new OperationCanceledException("Import canceled.");
+
+        AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+        var data = JsonUtility.FromJson<MapData>(File.ReadAllText(jsonPath));
+        if (data == null || data.meshes.Length == 0 || data.nodes.Length == 0)
+            throw new InvalidDataException("Map data is empty.");
+
+        // This bank is generated from the local export and can be recreated.
+        if (AssetDatabase.LoadAssetAtPath<Mesh>(BankPath) != null)
+            AssetDatabase.DeleteAsset(BankPath);
+        var meshes = new Mesh[data.meshes.Length];
+        using (var stream = File.OpenRead(Root + "/meshes.bytes"))
+        using (var reader = new BinaryReader(stream))
+        {
+            for (int i = 0; i < meshes.Length; i++)
+            {
+                var spec = data.meshes[i];
+                stream.Position = spec.offset;
+                var mesh = new Mesh { name = "Map1 mesh " + i };
+                if (spec.vertexCount > 65535) mesh.indexFormat = IndexFormat.UInt32;
+                var vertices = new Vector3[spec.vertexCount];
+                for (int n = 0; n < vertices.Length; n++)
+                    vertices[n] = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+                mesh.vertices = vertices;
+                if (spec.normals)
+                {
+                    var normals = new Vector3[vertices.Length];
+                    for (int n = 0; n < normals.Length; n++)
+                        normals[n] = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+                    mesh.normals = normals;
+                }
+                if (spec.uv)
+                {
+                    var uv = new Vector2[vertices.Length];
+                    for (int n = 0; n < uv.Length; n++)
+                        uv[n] = new Vector2(reader.ReadSingle(), reader.ReadSingle());
+                    mesh.uv = uv;
+                }
+                mesh.subMeshCount = spec.subMeshCount;
+                for (int sub = 0; sub < spec.subMeshCount; sub++)
+                {
+                    int count = checked((int)reader.ReadUInt32());
+                    var indices = new int[count];
+                    for (int n = 0; n < count; n++) indices[n] = checked((int)reader.ReadUInt32());
+                    mesh.SetTriangles(indices, sub, false);
+                }
+                if (!spec.normals) mesh.RecalculateNormals();
+                mesh.RecalculateBounds();
+                meshes[i] = mesh;
+            }
+        }
+        AssetDatabase.CreateAsset(meshes[0], BankPath);
+        for (int i = 1; i < meshes.Length; i++) AssetDatabase.AddObjectToAsset(meshes[i], BankPath);
+
+        var shader = Shader.Find("Standard");
+        if (shader == null) throw new Exception("Built-in Standard shader is unavailable.");
+        var materials = new Material[data.materials.Length];
+        for (int i = 0; i < materials.Length; i++)
+        {
+            var spec = data.materials[i];
+            var material = new Material(shader) { name = "Map1 " + spec.name };
+            material.color = spec.color;
+            material.SetFloat("_Glossiness", 0.15f);
+            if (!string.IsNullOrEmpty(spec.texture))
+            {
+                var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(Root + "/Textures/" + spec.texture);
+                if (texture != null)
+                {
+                    material.mainTexture = texture;
+                    material.mainTextureScale = spec.scale;
+                    material.mainTextureOffset = spec.offset;
+                }
+            }
+            AssetDatabase.AddObjectToAsset(material, BankPath);
+            materials[i] = material;
+        }
+        var fallback = new Material(shader) { name = "Map1 fallback" };
+        fallback.color = new Color(0.65f, 0.65f, 0.65f);
+        AssetDatabase.AddObjectToAsset(fallback, BankPath);
+        AssetDatabase.SaveAssets();
+
+        var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+        var root = new GameObject("Map 1 local geometry");
+        // The source map's door height is about 1.11 units. Convert to human scale.
+        root.transform.localScale = Vector3.one * 2f;
+        var objects = new GameObject[data.nodes.Length];
+        for (int i = 0; i < objects.Length; i++)
+        {
+            var node = data.nodes[i];
+            var obj = new GameObject(node.name);
+            objects[i] = obj;
+            obj.transform.SetParent(node.parent < 0 ? root.transform : objects[node.parent].transform, false);
+            obj.transform.localPosition = node.position;
+            obj.transform.localRotation = node.rotation;
+            obj.transform.localScale = node.scale;
+            if (node.mesh >= 0)
+            {
+                obj.AddComponent<MeshFilter>().sharedMesh = meshes[node.mesh];
+                var renderer = obj.AddComponent<MeshRenderer>();
+                var assigned = new Material[meshes[node.mesh].subMeshCount];
+                for (int n = 0; n < assigned.Length; n++)
+                {
+                    int index = node.materials != null && n < node.materials.Length ? node.materials[n] : -1;
+                    assigned[n] = index >= 0 && index < materials.Length ? materials[index] : fallback;
+                }
+                renderer.sharedMaterials = assigned;
+                renderer.shadowCastingMode = ShadowCastingMode.Off;
+                renderer.receiveShadows = false;
+            }
+            foreach (var col in node.colliders ?? Array.Empty<ColliderSpec>())
+            {
+                switch (col.kind)
+                {
+                    case "BoxCollider":
+                        var box = obj.AddComponent<BoxCollider>();
+                        box.center = col.center;
+                        box.size = col.size;
+                        break;
+                    case "SphereCollider":
+                        var sphere = obj.AddComponent<SphereCollider>();
+                        sphere.center = col.center;
+                        sphere.radius = col.radius;
+                        break;
+                    case "CapsuleCollider":
+                        var capsule = obj.AddComponent<CapsuleCollider>();
+                        capsule.center = col.center;
+                        capsule.radius = col.radius;
+                        capsule.height = col.height;
+                        capsule.direction = col.direction;
+                        break;
+                    case "MeshCollider":
+                        if (!node.door && col.mesh >= 0)
+                            obj.AddComponent<MeshCollider>().sharedMesh = meshes[col.mesh];
+                        break;
+                }
+            }
+            if (node.door) obj.AddComponent<ImportedHingedDoor>();
+        }
+
+        // Limit dynamic lights for the standalone headset.
+        // Start in the clear floor area beside the first door.
+        var spawn = new Vector3(-17.36f, 0, -22.56f) * 2f;
+        var lights = Enumerable.Range(0, objects.Length)
+            .Where(i => data.nodes[i].light != null && data.nodes[i].light.range > 0)
+            .OrderBy(i => (objects[i].transform.position - spawn).sqrMagnitude).Take(12);
+        foreach (int i in lights)
+        {
+            var spec = data.nodes[i].light;
+            if (spec.type < 0 || spec.type > 2) continue;
+            var light = objects[i].AddComponent<Light>();
+            light.type = (LightType)spec.type;
+            light.color = spec.color;
+            light.intensity = Mathf.Clamp(spec.intensity, 0.1f, 3f);
+            light.range = Mathf.Clamp(spec.range * 2f, 1f, 32f);
+            light.spotAngle = Mathf.Clamp(spec.spotAngle, 15f, 150f);
+            light.renderMode = LightRenderMode.ForceVertex;
+            light.shadows = LightShadows.None;
+        }
+        RenderSettings.ambientMode = AmbientMode.Flat;
+        RenderSettings.ambientLight = new Color(0.65f, 0.65f, 0.65f);
+        var fill = new GameObject("VR fill light").AddComponent<Light>();
+        fill.type = LightType.Directional;
+        fill.transform.rotation = Quaternion.Euler(50, -30, 0);
+        fill.intensity = 0.65f;
+        fill.shadows = LightShadows.None;
+        var player = new GameObject("VR player").AddComponent<OfficeBootstrap>();
+        player.ConfigureImportedEnvironment(spawn, 0);
+        if (!EditorSceneManager.SaveScene(scene, ScenePath))
+            throw new Exception("Could not save local Map 1 scene.");
+        AssetDatabase.SaveAssets();
+        Debug.Log("[StanleyMapImporter] Local Map 1 imported.");
+    }
+
+    public static void ImportAndBuild()
+    {
+        Import();
+        StanleyQuestBuild.BuildMap1Android();
+    }
+}
