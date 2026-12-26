@@ -26,6 +26,45 @@ namespace OfficeQuest
         private int choice;
         private const float EyeHeight = 1.65f;
 
+        // Keep the native primitive components in Android builds. CreatePrimitive
+        // creates these internally, so the linker cannot infer their use.
+        [SerializeField, HideInInspector] private SphereCollider primitiveSphereCollider;
+        [SerializeField, HideInInspector] private BoxCollider primitiveBoxCollider;
+        [SerializeField, HideInInspector] private MeshFilter primitiveMeshFilter;
+        [SerializeField, HideInInspector] private MeshRenderer primitiveMeshRenderer;
+
+        private static void Trace(string message)
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            try
+            {
+                using (var log = new AndroidJavaClass("android.util.Log"))
+                    log.CallStatic<int>("i", "StanleyQuest", message);
+            }
+            catch (System.Exception) { }
+#else
+            Debug.Log("[StanleyQuest] " + message);
+#endif
+        }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        private static void InstallDiagnostics()
+        {
+            Trace("BeforeSceneLoad graphics=" + SystemInfo.graphicsDeviceType);
+            Application.logMessageReceived += (message, stack, type) =>
+            {
+                if (type == LogType.Exception || type == LogType.Error || type == LogType.Assert)
+                    Trace(type + ": " + message + "\n" + stack);
+            };
+        }
+
+        private void FirstRender(Camera camera)
+        {
+            if (camera != view) return;
+            Camera.onPreRender -= FirstRender;
+            Trace("First camera render stereo=" + view.stereoEnabled + " position=" + view.transform.position);
+        }
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void StartRoom()
         {
@@ -34,6 +73,22 @@ namespace OfficeQuest
         }
 
         private void Awake()
+        {
+            Trace("Awake begin");
+            try
+            {
+                InitializeRoom();
+                Camera.onPreRender += FirstRender;
+                Trace("Awake completed");
+            }
+            catch (System.Exception error)
+            {
+                Trace("Awake failed: " + error);
+                throw;
+            }
+        }
+
+        private void InitializeRoom()
         {
             font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             rig = new GameObject("Player rig").transform;
@@ -77,6 +132,7 @@ namespace OfficeQuest
 
         private void Start()
         {
+            Trace("Start XR active=" + XRSettings.isDeviceActive + " stereo=" + view.stereoEnabled);
             SubsystemManager.GetSubsystems(inputSubsystems);
             foreach (var subsystem in inputSubsystems)
                 if (subsystem.running && subsystem.TrySetTrackingOriginMode(TrackingOriginModeFlags.Floor))
@@ -228,7 +284,7 @@ namespace OfficeQuest
             obj.transform.SetParent(parent, false);
             obj.transform.localPosition = pos;
             obj.transform.localScale = scale;
-            obj.GetComponent<Renderer>().sharedMaterial = MaterialFor(color);
+            obj.GetComponent<MeshRenderer>().sharedMaterial = MaterialFor(color);
             if (!solid)
             {
                 var collider = obj.GetComponent<Collider>();
