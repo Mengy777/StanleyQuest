@@ -166,6 +166,7 @@ def main():
                 props = mat.m_SavedProperties
                 colors = dict(props.m_Colors or [])
                 texs = dict(props.m_TexEnvs or [])
+                floats = dict(props.m_Floats or [])
                 color = colors.get("_Color") or colors.get("_BaseColor")
                 rgba = [float(getattr(color, c)) for c in "rgba"] if color else [1, 1, 1, 1]
                 tex = texs.get("_MainTex") or texs.get("_BaseMap")
@@ -174,7 +175,9 @@ def main():
                 offset = vector(tex.m_Offset, "xy") if tex else dict(x=0, y=0)
                 index = len(materials)
                 materials.append(dict(name=mat.m_Name, color=dict(zip("rgba", rgba)),
-                                      texture=image, scale=scale, offset=offset))
+                                      texture=image, scale=scale, offset=offset,
+                                      mode=int(floats.get("_Mode", 0)),
+                                      cutoff=float(floats.get("_Cutoff", 0.5))))
                 material_ids[key] = index
                 return index
             except Exception as exc:

@@ -32,6 +32,8 @@ public static class StanleyMapImporter
         public string name, texture;
         public Color color;
         public Vector2 scale, offset;
+        public int mode;
+        public float cutoff;
     }
 
     [Serializable] private sealed class ColliderSpec
@@ -131,6 +133,8 @@ public static class StanleyMapImporter
             var material = new Material(shader) { name = "Map1 " + spec.name };
             material.color = spec.color;
             material.SetFloat("_Glossiness", 0.15f);
+            material.enableInstancing = true;
+            ConfigureRenderMode(material, spec.mode, spec.cutoff);
             if (!string.IsNullOrEmpty(spec.texture))
             {
                 var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(Root + "/Textures/" + spec.texture);
@@ -154,6 +158,7 @@ public static class StanleyMapImporter
         // The source map's door height is about 1.11 units. Convert to human scale.
         root.transform.localScale = Vector3.one * 2f;
         var objects = new GameObject[data.nodes.Length];
+        var inactiveVariants = new bool[data.nodes.Length];
         for (int i = 0; i < objects.Length; i++)
         {
             var node = data.nodes[i];
@@ -163,7 +168,18 @@ public static class StanleyMapImporter
             obj.transform.localPosition = node.position;
             obj.transform.localRotation = node.rotation;
             obj.transform.localScale = node.scale;
-            if (node.mesh >= 0)
+            // Alternate story states are activated by the original game's logic.
+            // The exported scene has no such logic, so keep them inactive initially.
+            inactiveVariants[i] = node.name.StartsWith("zaxis_", StringComparison.OrdinalIgnoreCase)
+                || (node.parent >= 0 && inactiveVariants[node.parent]);
+            if (inactiveVariants[i])
+            {
+                obj.SetActive(false);
+                continue;
+            }
+            bool toolSurface = node.materials != null && node.materials.Length > 0 && node.materials.All(index =>
+                index >= 0 && index < data.materials.Length && IsInvisibleToolMaterial(data.materials[index].name));
+            if (node.mesh >= 0 && !toolSurface)
             {
                 obj.AddComponent<MeshFilter>().sharedMesh = meshes[node.mesh];
                 var renderer = obj.AddComponent<MeshRenderer>();
@@ -239,6 +255,48 @@ public static class StanleyMapImporter
             throw new Exception("Could not save local Map 1 scene.");
         AssetDatabase.SaveAssets();
         Debug.Log("[StanleyMapImporter] Local Map 1 imported.");
+    }
+
+    private static bool IsInvisibleToolMaterial(string name)
+    {
+        return string.Equals(name, "toolstrigger", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(name, "toolsplayerclip", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(name, "toolsblocklight", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void ConfigureRenderMode(Material material, int mode, float cutoff)
+    {
+        material.SetFloat("_Mode", mode);
+        material.SetFloat("_Cutoff", Mathf.Clamp01(cutoff));
+        material.DisableKeyword("_ALPHATEST_ON");
+        material.DisableKeyword("_ALPHABLEND_ON");
+        material.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+        if (mode == 1)
+        {
+            material.SetOverrideTag("RenderType", "TransparentCutout");
+            material.SetInt("_SrcBlend", (int)BlendMode.One);
+            material.SetInt("_DstBlend", (int)BlendMode.Zero);
+            material.SetInt("_ZWrite", 1);
+            material.EnableKeyword("_ALPHATEST_ON");
+            material.renderQueue = (int)RenderQueue.AlphaTest;
+        }
+        else if (mode == 2 || mode == 3)
+        {
+            material.SetOverrideTag("RenderType", "Transparent");
+            material.SetInt("_SrcBlend", (int)(mode == 2 ? BlendMode.SrcAlpha : BlendMode.One));
+            material.SetInt("_DstBlend", (int)BlendMode.OneMinusSrcAlpha);
+            material.SetInt("_ZWrite", 0);
+            material.EnableKeyword(mode == 2 ? "_ALPHABLEND_ON" : "_ALPHAPREMULTIPLY_ON");
+            material.renderQueue = (int)RenderQueue.Transparent;
+        }
+        else
+        {
+            material.SetOverrideTag("RenderType", "");
+            material.SetInt("_SrcBlend", (int)BlendMode.One);
+            material.SetInt("_DstBlend", (int)BlendMode.Zero);
+            material.SetInt("_ZWrite", 1);
+            material.renderQueue = -1;
+        }
     }
 
     public static void ImportAndBuild()
