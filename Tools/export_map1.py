@@ -3,6 +3,7 @@ import argparse
 import array
 import json
 from pathlib import Path
+import re
 import struct
 import sys
 from collections import Counter
@@ -30,6 +31,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--areas", nargs="+", type=int, default=[1, 2],
+                        help="Map 1 area numbers to export, in traversal order")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     textures = args.output / "Textures"
@@ -233,9 +236,12 @@ def main():
                         collider["height"] = float(c.m_Height)
                         collider["direction"] = int(c.m_Direction)
                 node["colliders"].append(collider)
+            door_name = go.m_Name.lower()
+            hinged_name = (door_name in ("427door", "428door", "rotating_door", "officeldoor1b", "officeldoor2")
+                           or bool(re.fullmatch(r"rotating_door \(\d+\)", door_name)))
             node["door"] = (node["mesh"] >= 0 and
                             any(c["kind"] == "BoxCollider" for c in node["colliders"]) and
-                            go.m_Name.lower() in ("427door", "428door", "rotating_door", "officeldoor1b"))
+                            hinged_name)
             for child in t.m_Children:
                 if child.m_FileID == 0 and child.m_PathID in transforms:
                     visit(child.m_PathID, index)
@@ -243,12 +249,16 @@ def main():
         roots = {}
         for tid, t in transforms.items():
             name = objects[t.m_GameObject.m_PathID].m_Name
-            if name in ("Area_1_StanleysRoom", "Area_2_StartingArea") and not t.m_Father.m_PathID:
-                roots[name] = tid
-        if len(roots) != 2:
-            raise RuntimeError("Expected Map 1 starting groups were not found")
-        for name in ("Area_1_StanleysRoom", "Area_2_StartingArea"):
-            visit(roots[name], -1)
+            match = re.match(r"Area_(\d+)_", name)
+            if match and int(match.group(1)) in args.areas and not t.m_Father.m_PathID:
+                area = int(match.group(1))
+                if area in roots:
+                    raise RuntimeError(f"Ambiguous Map 1 area {area}")
+                roots[area] = tid
+        if set(roots) != set(args.areas) or len(set(args.areas)) != len(args.areas):
+            raise RuntimeError("Requested Map 1 areas were missing or duplicated")
+        for area in args.areas:
+            visit(roots[area], -1)
 
     result = dict(nodes=nodes, meshes=meshes, materials=materials)
     (args.output / "map.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
