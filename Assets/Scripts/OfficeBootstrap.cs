@@ -10,6 +10,7 @@ namespace OfficeQuest
     public sealed class OfficeBootstrap : MonoBehaviour
     {
         private Transform rig, head, leftHand, rightHand;
+        private HandVisual leftVisual, rightVisual;
         private Camera view;
         private CharacterController body;
         private TextMesh subtitle, hint;
@@ -18,6 +19,7 @@ namespace OfficeQuest
         private readonly List<SwingDoor> doors = new List<SwingDoor>();
         private readonly Dictionary<string, Material> materials = new Dictionary<string, Material>();
         private readonly List<XRInputSubsystem> inputSubsystems = new List<XRInputSubsystem>();
+        private readonly Queue<string> storyLines = new Queue<string>();
         private Font font;
         private AudioSource audioSource;
         private AudioClip clickSound;
@@ -35,6 +37,12 @@ namespace OfficeQuest
             importedEnvironment = true;
             spawnPosition = position;
             spawnYaw = yawDegrees;
+        }
+
+        public void ShowStorySubtitle(string line)
+        {
+            if (string.IsNullOrEmpty(line)) return;
+            storyLines.Enqueue(line);
         }
 
         // Keep the native primitive components in Android builds. CreatePrimitive
@@ -121,8 +129,10 @@ namespace OfficeQuest
             view.clearFlags = CameraClearFlags.SolidColor;
             view.backgroundColor = new Color(0.12f, 0.18f, 0.22f);
             head.gameObject.AddComponent<AudioListener>();
-            leftHand = MakeHand("Left hand", "69C9BE");
-            rightHand = MakeHand("Right hand", "F1B878");
+            leftHand = MakeHand("Left hand", true);
+            rightHand = MakeHand("Right hand", false);
+            leftVisual = leftHand.GetComponent<HandVisual>();
+            rightVisual = rightHand.GetComponent<HandVisual>();
             var lineObject = new GameObject("Interaction ray");
             pointer = lineObject.AddComponent<LineRenderer>();
             pointer.positionCount = 2;
@@ -177,8 +187,16 @@ namespace OfficeQuest
                 var right = InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
                 leftHand.gameObject.SetActive(left.isValid);
                 rightHand.gameObject.SetActive(right.isValid);
-                if (left.isValid) ApplyPose(left, leftHand);
-                if (right.isValid) ApplyPose(right, rightHand);
+                if (left.isValid)
+                {
+                    ApplyPose(left, leftHand);
+                    ApplyHandPose(left, leftVisual);
+                }
+                if (right.isValid)
+                {
+                    ApplyPose(right, rightHand);
+                    ApplyHandPose(right, rightVisual);
+                }
                 left.TryGetFeatureValue(CommonUsages.primary2DAxis, out movement);
                 right.TryGetFeatureValue(CommonUsages.primary2DAxis, out Vector2 turn);
                 turnCooldown -= Time.deltaTime;
@@ -248,7 +266,11 @@ namespace OfficeQuest
                 audioSource.PlayOneShot(clickSound, 0.3f);
                 focused.InvokeAction();
             }
-            if (Time.time > subtitleUntil) subtitle.text = "";
+            if (Time.time > subtitleUntil)
+            {
+                if (storyLines.Count > 0) Say(storyLines.Dequeue());
+                else subtitle.text = "";
+            }
         }
 
         private void ApplyPose(UnityEngine.XR.InputDevice device, Transform target)
@@ -257,6 +279,23 @@ namespace OfficeQuest
                 target.localPosition = pos + (floorOrigin ? Vector3.zero : Vector3.up * EyeHeight);
             if (device.TryGetFeatureValue(CommonUsages.deviceRotation, out Quaternion rot))
                 target.localRotation = rot;
+        }
+
+        private static void ApplyHandPose(UnityEngine.XR.InputDevice device, HandVisual visual)
+        {
+            if (!device.TryGetFeatureValue(CommonUsages.grip, out float grip))
+            {
+                device.TryGetFeatureValue(CommonUsages.gripButton, out bool pressed);
+                grip = pressed ? 1f : 0f;
+            }
+            if (!device.TryGetFeatureValue(CommonUsages.trigger, out float trigger))
+            {
+                device.TryGetFeatureValue(CommonUsages.triggerButton, out bool pressed);
+                trigger = pressed ? 1f : 0f;
+            }
+            device.TryGetFeatureValue(CommonUsages.primaryTouch, out bool primary);
+            device.TryGetFeatureValue(CommonUsages.secondaryTouch, out bool secondary);
+            visual.SetPose(grip, trigger, primary || secondary);
         }
 
         private void TurnAroundHead(float degrees)
@@ -282,11 +321,11 @@ namespace OfficeQuest
             return clip;
         }
 
-        private Transform MakeHand(string name, string color)
+        private Transform MakeHand(string name, bool left)
         {
             var hand = new GameObject(name).transform;
             hand.SetParent(rig, false);
-            Shape(PrimitiveType.Sphere, "Controller", hand, Vector3.zero, new Vector3(0.075f, 0.065f, 0.13f), color, false);
+            hand.gameObject.AddComponent<HandVisual>().Initialize(left);
             return hand;
         }
 

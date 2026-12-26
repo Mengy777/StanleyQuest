@@ -61,6 +61,8 @@ public static class StanleyMapImporter
         public ColliderSpec[] colliders;
         public LightSpec light;
         public bool door;
+        public string storyCue;
+        public Vector3 cueCenter, cueSize;
     }
 
     [MenuItem("StanleyQuest/Import local Map 1")]
@@ -176,6 +178,17 @@ public static class StanleyMapImporter
             {
                 obj.SetActive(false);
                 continue;
+            }
+            if (!string.IsNullOrEmpty(node.storyCue) && node.cueSize.sqrMagnitude > 0)
+            {
+                var trigger = obj.AddComponent<BoxCollider>();
+                trigger.center = node.cueCenter;
+                trigger.size = node.cueSize;
+                trigger.isTrigger = true;
+                var body = obj.AddComponent<Rigidbody>();
+                body.isKinematic = true;
+                body.useGravity = false;
+                obj.AddComponent<MapStoryCue>().Configure(node.storyCue);
             }
             bool toolSurface = node.materials != null && node.materials.Length > 0 && node.materials.All(index =>
                 index >= 0 && index < data.materials.Length && IsInvisibleToolMaterial(data.materials[index].name));

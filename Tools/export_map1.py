@@ -11,6 +11,8 @@ from collections import Counter
 import UnityPy
 from UnityPy.helpers.MeshHelper import MeshHandler
 
+STORY_CUES = {"zaxisnar13": "office_intro", "officeAsidetrigger": "office_missing_orders"}
+
 
 def vector(v, keys="xyz"):
     return {k: float(getattr(v, k)) for k in keys}
@@ -194,7 +196,8 @@ def main():
             node = dict(name=go.m_Name, parent=parent,
                         position=vector(t.m_LocalPosition),
                         rotation=vector(q, "xyzw"), scale=vector(t.m_LocalScale),
-                        mesh=-1, materials=[], colliders=[], light=None, door=False)
+                        mesh=-1, materials=[], colliders=[], light=None, door=False,
+                        storyCue="", cueCenter=dict(x=0, y=0, z=0), cueSize=dict(x=0, y=0, z=0))
             nodes.append(node)
             components = []
             for pair in go.m_Component:
@@ -222,6 +225,16 @@ def main():
                         spotAngle=float(c.m_SpotAngle))
                     continue
                 if getattr(c, "m_IsTrigger", False):
+                    if go.m_Name in STORY_CUES:
+                        if kind == "BoxCollider":
+                            center, size = vector(c.m_Center), vector(c.m_Size)
+                        elif kind == "MeshCollider":
+                            bounds = c.m_Mesh.deref().read().m_LocalAABB
+                            center = vector(bounds.m_Center)
+                            size = {k: 2 * v for k, v in vector(bounds.m_Extent).items()}
+                        else:
+                            continue
+                        node.update(storyCue=STORY_CUES[go.m_Name], cueCenter=center, cueSize=size)
                     continue
                 collider = dict(kind=kind, mesh=-1, center=dict(x=0, y=0, z=0),
                                 size=dict(x=1, y=1, z=1), radius=0.5, height=2, direction=1)
