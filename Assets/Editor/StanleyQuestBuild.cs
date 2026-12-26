@@ -107,6 +107,7 @@ public static class StanleyQuestBuild
         {
             PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, previousIdentifier);
             PlayerSettings.productName = previousProduct;
+            AssetDatabase.SaveAssets();
         }
     }
 }
