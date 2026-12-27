@@ -73,7 +73,7 @@ namespace OfficeQuest
         public void Dispose()
         {
             left.Dispose(); right.Dispose();
-            DestroyObject(torso.gameObject);
+            if (torso != null) DestroyObject(torso.gameObject);
             DestroyObject(torsoMesh); DestroyObject(shirtMesh);
         }
 

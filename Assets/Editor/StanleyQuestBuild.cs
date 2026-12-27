@@ -75,11 +75,19 @@ public static class StanleyQuestBuild
         ConfigureAndroidTools();
         string previousIdentifier = PlayerSettings.GetApplicationIdentifier(NamedBuildTarget.Android);
         string previousProduct = PlayerSettings.productName;
+        string previousIl2CppArgs = PlayerSettings.GetAdditionalIl2CppArgs();
         try
         {
         PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, identifier);
         PlayerSettings.productName = product;
         PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
+        // Android NDK LLD can hang with multithreaded linking on Windows.
+        if (Application.platform == RuntimePlatform.WindowsEditor &&
+            (string.IsNullOrEmpty(previousIl2CppArgs) || !previousIl2CppArgs.Contains("--linker-flags")))
+        {
+            PlayerSettings.SetAdditionalIl2CppArgs(((previousIl2CppArgs ?? "") +
+                " --linker-flags=\"-Wl,--threads=1\"").Trim());
+        }
         PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
         string directory = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Builds", "Android"));
         Directory.CreateDirectory(directory);
@@ -98,6 +106,7 @@ public static class StanleyQuestBuild
         }
         finally
         {
+            PlayerSettings.SetAdditionalIl2CppArgs(previousIl2CppArgs ?? "");
             PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, previousIdentifier);
             PlayerSettings.productName = previousProduct;
             AssetDatabase.SaveAssets();

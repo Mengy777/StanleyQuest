@@ -10,11 +10,26 @@ namespace OfficeQuest
         private float angle;
         private float velocity;
         private bool open;
+        public event System.Action Opened;
 
         private void Awake()
         {
             closedRotation = transform.localRotation;
-            GetComponent<OfficeAction>().Configure("Open / close door", () => open = !open);
+            GetComponent<OfficeAction>().Configure("Open / close door", Toggle);
+        }
+
+        private void Toggle()
+        {
+            open = !open;
+            if (open) Opened?.Invoke();
+        }
+
+        public void ResetDoor()
+        {
+            open = false;
+            angle = 0f;
+            velocity = 0f;
+            transform.localRotation = closedRotation;
         }
 
         private void Update()

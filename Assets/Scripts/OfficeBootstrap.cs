@@ -16,6 +16,8 @@ namespace OfficeQuest
         private CharacterController body;
         private VrHud hud;
         private VrMainMenu menu;
+        private NarrativeDirector narrative;
+        private GameObject importedMap;
         private VrPointer pointer, otherPointer;
         private readonly ControllerAim controllerAim = new ControllerAim();
         private bool pointerLeft;
@@ -151,7 +153,17 @@ namespace OfficeQuest
             {
                 menu = gameObject.AddComponent<VrMainMenu>();
                 var map = GameObject.Find("Map 1 local geometry");
+                importedMap = map;
                 menu.Initialize(map);
+                var voice = gameObject.AddComponent<AudioSource>();
+                voice.playOnAwake = false;
+                voice.spatialBlend = 0f;
+                voice.volume = .85f;
+                narrative = new NarrativeDirector(map != null ? map.transform : null, voice);
+                menu.RestartRequested += RestartLevel;
+                if (map != null)
+                    foreach (var door in map.GetComponentsInChildren<ImportedHingedDoor>(true))
+                        if (door.name == "427door") door.Opened += narrative.OfficeDoorOpened;
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
                 mapRoot = map;
 #endif
@@ -302,6 +314,8 @@ namespace OfficeQuest
 
             if (menu != null)
             {
+                // Wait for the headset before starting the story on Android.
+                if (!menuStarted && Application.isMobilePlatform && !xr) return;
                 if (!menuStarted && (xr || !Application.isMobilePlatform))
                 {
                     menuStarted = true;
@@ -313,6 +327,7 @@ namespace OfficeQuest
                 }
                 if (menu.IsOpen)
                 {
+                    narrative?.SetPaused(true);
                     hud.Hide();
                     view.backgroundColor = new Color(.015f, .025f, .04f);
                     leftHand.gameObject.SetActive(false);
@@ -330,6 +345,8 @@ namespace OfficeQuest
                 }
             }
 
+            narrative?.SetPaused(false);
+            narrative?.Begin();
             view.backgroundColor = new Color(.12f, .18f, .22f);
 
             Vector3 forward = Vector3.ProjectOnPlane(head.forward, Vector3.up).normalized;
@@ -356,6 +373,12 @@ namespace OfficeQuest
                 audioSource.PlayOneShot(clickSound, 0.3f);
                 focused.InvokeAction();
             }
+            if (narrative != null)
+            {
+                narrative.Tick(head.position, Time.unscaledDeltaTime);
+                hud.SetSubtitle(menu == null || menu.Subtitles ? narrative.Caption : "");
+                return;
+            }
             if (menu != null && !menu.Subtitles)
             {
                 storyLines.Clear();
@@ -370,6 +393,25 @@ namespace OfficeQuest
             else hud.SetSubtitle(currentSubtitle);
         }
 
+        private void RestartLevel()
+        {
+            narrative?.Reset();
+            if (importedMap != null)
+                foreach (var door in importedMap.GetComponentsInChildren<ImportedHingedDoor>(true))
+                    door.ResetDoor();
+            storyLines.Clear();
+            subtitleUntil = 0;
+            currentSubtitle = "";
+            hud.Hide();
+            yaw = spawnYaw;
+            pitch = 0;
+            alignedToSpawn = false;
+            bool wasEnabled = body.enabled;
+            body.enabled = false;
+            rig.SetPositionAndRotation(spawnPosition, Quaternion.Euler(0, spawnYaw, 0));
+            body.enabled = wasEnabled;
+        }
+
         private void LateUpdate()
         {
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
@@ -381,6 +423,7 @@ namespace OfficeQuest
 
         private void OnDestroy()
         {
+            if (menu != null) menu.RestartRequested -= RestartLevel;
             playerBody?.Dispose();
         }
 

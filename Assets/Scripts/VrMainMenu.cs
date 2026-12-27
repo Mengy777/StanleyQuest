@@ -22,6 +22,7 @@ namespace OfficeQuest
         private MenuBackdrop backdrop;
         private GameObject environment;
         private Material backgroundMaterial;
+        public event Action RestartRequested;
         public bool IsOpen { get; private set; }
         public bool Subtitles { get; private set; } = true;
         public float TurnAngle { get; private set; } = 30f;
@@ -104,20 +105,21 @@ namespace OfficeQuest
             }
             else if (page == Page.Settings)
             {
-                AddButton(.055f, "Субтитры  ·  " + (Subtitles ? "Вкл" : "Выкл"), () =>
+                AddButton(.07f, "Субтитры  ·  " + (Subtitles ? "Вкл" : "Выкл"), () =>
                 { Subtitles = !Subtitles; SaveSettings(); Draw(); });
-                AddButton(-.08f, "Поворот  ·  " + (SmoothTurn ? "Плавный" : TurnAngle.ToString("0") + "°"), () =>
+                AddButton(-.045f, "Поворот  ·  " + (SmoothTurn ? "Плавный" : TurnAngle.ToString("0") + "°"), () =>
                 {
                     if (SmoothTurn) { SmoothTurn = false; TurnAngle = 30; }
                     else if (TurnAngle == 30) TurnAngle = 45;
                     else SmoothTurn = true;
                     SaveSettings(); Draw();
                 });
-                AddButton(-.215f, "Ходьба  ·  " + (WalkSpeed > 1.5f ? "Обычная" : "Медленная"),
+                AddButton(-.16f, "Ходьба  ·  " + (WalkSpeed > 1.5f ? "Обычная" : "Медленная"),
                     () => { WalkSpeed = WalkSpeed > 1.5f ? 1.1f : 1.65f; SaveSettings(); Draw(); });
-                AddButton(-.35f, "Положение рук", () => { page = Page.Hands; Draw(); });
-                AddButton(-.485f, "Выход", Quit);
-                AddButton(-.645f, "Назад", () => { page = Page.Main; Draw(); });
+                AddButton(-.275f, "Положение рук", () => { page = Page.Hands; Draw(); });
+                AddButton(-.39f, "Начать заново", () => { RestartRequested?.Invoke(); Close(); });
+                AddButton(-.505f, "Выход", Quit);
+                AddButton(-.62f, "Назад", () => { page = Page.Main; Draw(); });
             }
             else if (page == Page.Hands)
             {
@@ -148,7 +150,7 @@ namespace OfficeQuest
         {
             float x = page == Page.Main ? -.98f : -.91f;
             float width = page == Page.Main ? .64f : .78f;
-            float height = page == Page.Main ? .12f : page == Page.Hands ? .084f : .115f;
+            float height = page == Page.Main ? .12f : page == Page.Hands ? .084f : .10f;
             var button = new Button { rect = new Rect(x - width / 2, y - height / 2, width, height), action = action };
             button.background = VrSurface.Create(content, new Vector3(x, y, -.005f), width, height, "F4DE23FF", 2);
             button.background.gameObject.SetActive(false);
