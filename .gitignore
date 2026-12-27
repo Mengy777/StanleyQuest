@@ -23,3 +23,5 @@ LocalGameData/
 /Dependencies/
 /Builds/
 /.utmp/
+__pycache__/
+*.pyc

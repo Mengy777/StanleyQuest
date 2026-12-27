@@ -15,7 +15,9 @@ namespace OfficeQuest
         private CharacterController body;
         private VrHud hud;
         private VrMainMenu menu;
-        private LineRenderer pointer;
+        private VrPointer pointer, otherPointer;
+        private readonly ControllerAim controllerAim = new ControllerAim();
+        private bool pointerLeft;
         private OfficeAction focused;
         private readonly List<SwingDoor> doors = new List<SwingDoor>();
         private readonly Dictionary<string, Material> materials = new Dictionary<string, Material>();
@@ -140,16 +142,8 @@ namespace OfficeQuest
             rightHand = MakeHand("Right hand", false);
             leftVisual = leftHand.GetComponent<HandVisual>();
             rightVisual = rightHand.GetComponent<HandVisual>();
-            var lineObject = new GameObject("Interaction ray");
-            pointer = lineObject.AddComponent<LineRenderer>();
-            pointer.positionCount = 2;
-            pointer.startWidth = 0.008f;
-            pointer.endWidth = 0.004f;
-            pointer.useWorldSpace = true;
-            pointer.material = new Material(Resources.Load<Shader>("OfficeTint"));
-            pointer.material.SetColor("_Color", new Color(0.6f, 1f, 0.92f));
-            pointer.startColor = new Color(0.6f, 1f, 0.92f, 0.85f);
-            pointer.endColor = new Color(0.6f, 1f, 0.92f, 0.6f);
+            pointer = new VrPointer();
+            otherPointer = new VrPointer();
             hud = new VrHud(head);
             if (importedEnvironment)
             {
@@ -201,7 +195,9 @@ namespace OfficeQuest
             Vector2 movement = Vector2.zero;
             bool interact = false;
             bool toggleMenu = false;
-            Transform aim = head;
+            Ray aimRay = new Ray(head.position, head.forward);
+            Ray otherRay = default;
+            bool hasOtherRay = false;
 
             if (xr)
             {
@@ -220,18 +216,26 @@ namespace OfficeQuest
                 if (left.isValid)
                 {
                     ApplyPose(left, leftHand);
+                    if (menu != null) leftVisual.SetCalibration(menu.HandOffset);
                     ApplyHandPose(left, leftVisual);
                 }
                 if (right.isValid)
                 {
                     ApplyPose(right, rightHand);
+                    if (menu != null) rightVisual.SetCalibration(menu.HandOffset);
                     ApplyHandPose(right, rightVisual);
                 }
                 left.TryGetFeatureValue(CommonUsages.primary2DAxis, out movement);
                 right.TryGetFeatureValue(CommonUsages.primary2DAxis, out Vector2 turn);
                 turnCooldown -= Time.deltaTime;
                 if (Mathf.Abs(turn.x) < 0.3f) turnCooldown = 0;
-                if ((menu == null || !menu.IsOpen) && Mathf.Abs(turn.x) > 0.7f && turnCooldown <= 0)
+                if ((menu == null || !menu.IsOpen) && menu != null && menu.SmoothTurn && Mathf.Abs(turn.x) > .18f)
+                {
+                    float magnitude = Mathf.InverseLerp(.18f, 1f, Mathf.Abs(turn.x));
+                    TurnAroundHead(Mathf.Sign(turn.x) * magnitude * 90f * Time.deltaTime);
+                }
+                else if ((menu == null || !menu.IsOpen) && (menu == null || !menu.SmoothTurn) &&
+                    Mathf.Abs(turn.x) > 0.7f && turnCooldown <= 0)
                 {
                     TurnAroundHead(Mathf.Sign(turn.x) * (menu != null ? menu.TurnAngle : 30f));
                     turnCooldown = 0.35f;
@@ -243,7 +247,20 @@ namespace OfficeQuest
                 toggleMenu = (ly || rb) && !previousMenu;
                 previousMenu = ly || rb;
                 interact = (lt && !previousLeft) || (rt && !previousRight);
-                aim = right.isValid ? rightHand : left.isValid ? leftHand : head;
+                if (lt && !previousLeft) pointerLeft = true;
+                if (rt && !previousRight) pointerLeft = false;
+                if (!left.isValid) pointerLeft = false;
+                if (!right.isValid && left.isValid) pointerLeft = true;
+                if (pointerLeft && left.isValid)
+                    aimRay = controllerAim.GetRay(true, rig, leftHand, floorOrigin);
+                else if (right.isValid)
+                    aimRay = controllerAim.GetRay(false, rig, rightHand, floorOrigin);
+                if (left.isValid && right.isValid)
+                {
+                    hasOtherRay = true;
+                    otherRay = pointerLeft ? controllerAim.GetRay(false, rig, rightHand, floorOrigin)
+                        : controllerAim.GetRay(true, rig, leftHand, floorOrigin);
+                }
                 previousLeft = lt;
                 previousRight = rt;
             }
@@ -275,6 +292,7 @@ namespace OfficeQuest
                 rig.rotation = Quaternion.Euler(0, yaw, 0);
                 head.localPosition = new Vector3(0, EyeHeight, 0);
                 head.localRotation = Quaternion.Euler(pitch, 0, 0);
+                aimRay = new Ray(head.position, head.forward);
             }
 
             if (menu != null)
@@ -294,13 +312,14 @@ namespace OfficeQuest
                     view.backgroundColor = new Color(.015f, .025f, .04f);
                     leftHand.gameObject.SetActive(false);
                     rightHand.gameObject.SetActive(false);
-                    Ray menuRay = new Ray(aim.position, aim.forward);
+                    Ray menuRay = aimRay;
                     if (!xr && Mouse.current != null)
                         menuRay = view.ScreenPointToRay(Mouse.current.position.ReadValue());
-                    Vector3 menuEnd = menu.Tick(menuRay, interact);
-                    pointer.enabled = xr;
-                    pointer.SetPosition(0, menuRay.origin);
-                    pointer.SetPosition(1, menuEnd);
+                    Vector3 menuEnd = menu.Tick(menuRay, interact, out bool onPanel);
+                    if (xr && onPanel) pointer.Show(menuRay, menuEnd, true); else pointer.Hide();
+                    if (hasOtherRay && menu.Project(otherRay, out Vector3 otherEnd))
+                        otherPointer.Show(otherRay, otherEnd, true);
+                    else otherPointer.Hide();
                     if (subtitleUntil > Time.time) subtitleUntil += Time.deltaTime;
                     return;
                 }
@@ -315,17 +334,18 @@ namespace OfficeQuest
             Vector3 step = (forward * movement.y + rightDir * movement.x);
             if (step.magnitude > 1) step.Normalize();
             body.Move((step * (menu != null ? menu.WalkSpeed : 1.65f) + Vector3.down * 0.4f) * Time.deltaTime);
-            Vector3 origin = aim.position;
-            Vector3 end = origin + aim.forward * 4f;
             focused = null;
-            if (Physics.Raycast(origin, aim.forward, out RaycastHit hit, 4f, ~0, QueryTriggerInteraction.Ignore))
+            if (Physics.Raycast(aimRay, out RaycastHit hit, 5f, ~0, QueryTriggerInteraction.Ignore))
             {
-                end = hit.point;
                 focused = hit.collider.GetComponentInParent<OfficeAction>();
             }
-            pointer.enabled = xr || Cursor.lockState == CursorLockMode.Locked;
-            pointer.SetPosition(0, origin);
-            pointer.SetPosition(1, end);
+            if (focused != null && (xr || Cursor.lockState == CursorLockMode.Locked))
+                pointer.Show(aimRay, hit.point, xr);
+            else pointer.Hide();
+            if (hasOtherRay && Physics.Raycast(otherRay, out RaycastHit otherHit, 5f, ~0, QueryTriggerInteraction.Ignore)
+                && otherHit.collider.GetComponentInParent<OfficeAction>() != null)
+                otherPointer.Show(otherRay, otherHit.point, true);
+            else otherPointer.Hide();
             if (interact && focused != null)
             {
                 audioSource.PlayOneShot(clickSound, 0.3f);

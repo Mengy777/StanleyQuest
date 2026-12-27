@@ -14,7 +14,7 @@ namespace OfficeQuest
             public Action action;
         }
 
-        private enum Page { Main, Settings, Credits }
+        private enum Page { Main, Settings, Hands, Credits }
         private readonly List<Button> buttons = new List<Button>();
         private Transform root, content;
         private Button hovered;
@@ -25,13 +25,21 @@ namespace OfficeQuest
         public bool IsOpen { get; private set; }
         public bool Subtitles { get; private set; } = true;
         public float TurnAngle { get; private set; } = 30f;
+        public bool SmoothTurn { get; private set; }
         public float WalkSpeed { get; private set; } = 1.65f;
+        public Vector3 HandOffset { get; private set; }
 
         public void Initialize(GameObject map)
         {
             environment = map;
+            Subtitles = PlayerPrefs.GetInt("StanleyQuest.Subtitles", 1) != 0;
+            TurnAngle = PlayerPrefs.GetInt("StanleyQuest.Turn", 0) == 1 ? 45f : 30f;
+            SmoothTurn = PlayerPrefs.GetInt("StanleyQuest.Turn", 0) == 2;
+            WalkSpeed = PlayerPrefs.GetInt("StanleyQuest.SlowWalk", 0) != 0 ? 1.1f : 1.65f;
+            HandOffset = new Vector3(PlayerPrefs.GetFloat("StanleyQuest.HandX", 0),
+                PlayerPrefs.GetFloat("StanleyQuest.HandY", 0), PlayerPrefs.GetFloat("StanleyQuest.HandZ", 0));
             root = new GameObject("StanleyQuest menu").transform;
-            DontDestroyOnLoad(root.gameObject);
+            if (Application.isPlaying) DontDestroyOnLoad(root.gameObject);
             root.gameObject.SetActive(false);
             backdrop = FindFirstObjectByType<MenuBackdrop>(FindObjectsInactive.Include);
         }
@@ -96,12 +104,34 @@ namespace OfficeQuest
             }
             else if (page == Page.Settings)
             {
-                AddButton(.015f, "Субтитры  ·  " + (Subtitles ? "Вкл" : "Выкл"), () => { Subtitles = !Subtitles; Draw(); });
-                AddButton(-.15f, "Поворот  ·  " + TurnAngle.ToString("0") + "°", () => { TurnAngle = TurnAngle == 30 ? 45 : 30; Draw(); });
-                AddButton(-.315f, "Ходьба  ·  " + (WalkSpeed > 1.5f ? "Обычная" : "Медленная"),
-                    () => { WalkSpeed = WalkSpeed > 1.5f ? 1.1f : 1.65f; Draw(); });
-                AddButton(-.48f, "Выход", Quit);
+                AddButton(.055f, "Субтитры  ·  " + (Subtitles ? "Вкл" : "Выкл"), () =>
+                { Subtitles = !Subtitles; SaveSettings(); Draw(); });
+                AddButton(-.08f, "Поворот  ·  " + (SmoothTurn ? "Плавный" : TurnAngle.ToString("0") + "°"), () =>
+                {
+                    if (SmoothTurn) { SmoothTurn = false; TurnAngle = 30; }
+                    else if (TurnAngle == 30) TurnAngle = 45;
+                    else SmoothTurn = true;
+                    SaveSettings(); Draw();
+                });
+                AddButton(-.215f, "Ходьба  ·  " + (WalkSpeed > 1.5f ? "Обычная" : "Медленная"),
+                    () => { WalkSpeed = WalkSpeed > 1.5f ? 1.1f : 1.65f; SaveSettings(); Draw(); });
+                AddButton(-.35f, "Положение рук", () => { page = Page.Hands; Draw(); });
+                AddButton(-.485f, "Выход", Quit);
                 AddButton(-.645f, "Назад", () => { page = Page.Main; Draw(); });
+            }
+            else if (page == Page.Hands)
+            {
+                AddButton(.080f, "Выше", () => AdjustHand(Vector3.up));
+                AddButton(-.018f, "Ниже", () => AdjustHand(Vector3.down));
+                AddButton(-.116f, "Вперёд", () => AdjustHand(Vector3.forward));
+                AddButton(-.214f, "Назад по оси", () => AdjustHand(Vector3.back));
+                AddButton(-.312f, "Наружу", () => AdjustHand(Vector3.right));
+                AddButton(-.410f, "Внутрь", () => AdjustHand(Vector3.left));
+                AddButton(-.508f, "Сбросить", () => { HandOffset = Vector3.zero; SaveSettings(); Draw(); });
+                AddButton(-.606f, "Назад", () => { page = Page.Settings; Draw(); });
+                var values = VrText.Create(content, new Vector3(.43f, -.22f, -.014f), 1.1f, .24f, Color.white, true, 3);
+                values.SetText("Смещение, мм\n" + Mathf.RoundToInt(HandOffset.x * 1000) + " / " +
+                    Mathf.RoundToInt(HandOffset.y * 1000) + " / " + Mathf.RoundToInt(HandOffset.z * 1000));
             }
             else
             {
@@ -118,14 +148,34 @@ namespace OfficeQuest
         {
             float x = page == Page.Main ? -.98f : -.91f;
             float width = page == Page.Main ? .64f : .78f;
-            float height = page == Page.Main ? .12f : .145f;
+            float height = page == Page.Main ? .12f : page == Page.Hands ? .084f : .115f;
             var button = new Button { rect = new Rect(x - width / 2, y - height / 2, width, height), action = action };
             button.background = VrSurface.Create(content, new Vector3(x, y, -.005f), width, height, "F4DE23FF", 2);
             button.background.gameObject.SetActive(false);
-            button.label = VrText.Create(content, new Vector3(x + .025f, y, -.014f), width - .10f, .072f,
+            button.label = VrText.Create(content, new Vector3(x + .025f, y, -.014f), width - .10f, page == Page.Hands ? .053f : .072f,
                 Color.white, true, 1, false, page == Page.Main);
             button.label.SetText(label);
             buttons.Add(button);
+        }
+
+        private void SaveSettings()
+        {
+            PlayerPrefs.SetInt("StanleyQuest.Subtitles", Subtitles ? 1 : 0);
+            PlayerPrefs.SetInt("StanleyQuest.Turn", SmoothTurn ? 2 : TurnAngle == 45 ? 1 : 0);
+            PlayerPrefs.SetInt("StanleyQuest.SlowWalk", WalkSpeed < 1.5f ? 1 : 0);
+            PlayerPrefs.SetFloat("StanleyQuest.HandX", HandOffset.x);
+            PlayerPrefs.SetFloat("StanleyQuest.HandY", HandOffset.y);
+            PlayerPrefs.SetFloat("StanleyQuest.HandZ", HandOffset.z);
+            PlayerPrefs.Save();
+        }
+
+        private void AdjustHand(Vector3 direction)
+        {
+            HandOffset += direction * .005f;
+            HandOffset = new Vector3(Mathf.Clamp(HandOffset.x, -.06f, .06f),
+                Mathf.Clamp(HandOffset.y, -.06f, .06f), Mathf.Clamp(HandOffset.z, -.06f, .06f));
+            SaveSettings();
+            Draw();
         }
 
         private void Highlight(Button next)
@@ -139,18 +189,26 @@ namespace OfficeQuest
             }
         }
 
-        public Vector3 Tick(Ray ray, bool click)
+        public bool Project(Ray ray, out Vector3 point)
+        {
+            point = ray.GetPoint(3.5f);
+            var plane = new Plane(root.forward, root.position);
+            if (!plane.Raycast(ray, out float distance) || distance >= 5f) return false;
+            point = ray.GetPoint(distance);
+            Vector3 p = root.InverseTransformPoint(point);
+            return Mathf.Abs(p.x) <= 1.3f && Mathf.Abs(p.y) <= .73125f;
+        }
+
+        public Vector3 Tick(Ray ray, bool click, out bool onPanel)
         {
             Button next = null;
-            Vector3 end = ray.GetPoint(3.5f);
-            var plane = new Plane(root.forward, root.position);
-            if (plane.Raycast(ray, out float distance) && distance < 5f)
+            onPanel = Project(ray, out Vector3 end);
+            if (onPanel)
             {
-                end = ray.GetPoint(distance);
-                Vector3 p = root.InverseTransformPoint(ray.GetPoint(distance));
+                Vector3 p = root.InverseTransformPoint(end);
                 foreach (Button b in buttons) if (b.rect.Contains(new Vector2(p.x, p.y))) { next = b; break; }
             }
-            if (next != null && next != hovered) Highlight(next);
+            if (next != hovered) Highlight(next);
             if (click && next != null) next.action();
             return end;
         }

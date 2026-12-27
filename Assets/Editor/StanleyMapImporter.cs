@@ -355,6 +355,7 @@ public static class StanleyMapImporter
     private static bool IsHiddenSurfaceMaterial(string name)
     {
         return name.StartsWith("tools", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("dev_measure", StringComparison.OrdinalIgnoreCase)
             || string.Equals(name, "probegrad_white", StringComparison.OrdinalIgnoreCase)
             || string.Equals(name, "buttonhevscr_mat", StringComparison.OrdinalIgnoreCase);
     }

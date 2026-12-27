@@ -7,6 +7,39 @@ using UnityEngine;
 
 public static class MapPreview
 {
+    [MenuItem("StanleyQuest/Preview and check VR menu")]
+    public static void CheckMenu()
+    {
+        EditorSceneManager.OpenScene(StanleyMapImporter.ScenePath);
+        var map = GameObject.Find("Map 1 local geometry");
+        if (map == null) throw new System.Exception("Map root missing.");
+        var head = new GameObject("Menu preview head").transform;
+        head.position = new Vector3(-17.36f, 0, -22.56f) * 2f + Vector3.up * 1.65f;
+        head.rotation = Quaternion.Euler(0, 90, 0);
+        var camera = head.gameObject.AddComponent<Camera>();
+        camera.enabled = false;
+        camera.stereoTargetEye = StereoTargetEyeMask.None;
+        camera.cullingMask = ~((1 << MenuBackdrop.Layer) | (1 << MenuBackdrop.OverlayLayer));
+        camera.clearFlags = CameraClearFlags.SolidColor;
+        camera.backgroundColor = new Color(.015f, .025f, .04f);
+        var menu = new GameObject("Menu preview").AddComponent<VrMainMenu>();
+        menu.Initialize(map);
+        menu.Open(head);
+        if (!menu.IsOpen || map.activeInHierarchy) throw new System.Exception("Map is visible in menu.");
+        foreach (var text in Object.FindObjectsByType<VrText>(FindObjectsSortMode.None)) text.BuildNow();
+        var target = new RenderTexture(1024, 576, 24);
+        camera.targetTexture = target;
+        string folder = Path.GetFullPath("Builds/Previews");
+        Directory.CreateDirectory(folder);
+        Save(camera, target, Path.Combine(folder, "VRMenu.png"));
+        menu.Close();
+        if (menu.IsOpen || !map.activeInHierarchy) throw new System.Exception("Map was not restored.");
+        camera.targetTexture = null;
+        target.Release();
+        Object.DestroyImmediate(target);
+        Debug.Log("[MapPreview] Menu isolation and restoration passed.");
+    }
+
     [MenuItem("StanleyQuest/Preview map lighting")]
     public static void Render()
     {

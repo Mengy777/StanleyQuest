@@ -1,63 +1,47 @@
-using System.Collections.Generic;
+using System;
+using System.IO;
 using UnityEngine;
 using UnityEngine.Rendering;
 
 namespace OfficeQuest
 {
-    // Controller-aligned, articulated hands. All geometry is generated locally.
+    // The root follows the OpenXR device grip pose. Geometry is in that frame.
     public sealed class HandVisual : MonoBehaviour
     {
-        private sealed class Digit
-        {
-            public readonly Transform[] joints = new Transform[3];
-            public float spread;
-        }
-
-        private static Material skin, nail, fabric, cuff;
-        private readonly List<Digit> fingers = new List<Digit>(4);
-        private Digit thumb;
-        private float side, gripPose, triggerPose, thumbPose;
+        private static Mesh rightMesh, leftMesh;
+        private static Material skin;
+        private Transform model;
+        private SkinnedMeshRenderer rendererHand;
+        private bool isLeft;
+        private Vector3 calibration;
+        private float gripPose, triggerPose;
 
         public void Initialize(bool left)
         {
-            side = left ? 1f : -1f;
-            EnsureMaterials();
-            var palm = new GameObject("Hand anatomy").transform;
-            palm.SetParent(transform, false);
-            palm.localPosition = new Vector3(left ? -0.018f : 0.018f, -0.035f, -0.028f);
-            palm.localRotation = Quaternion.Euler(0, 0, left ? 58f : -58f);
-
-            Loft("Palm", palm, skin,
-                new[] { -0.092f, -0.083f, -0.060f, -0.025f, 0.008f, 0.025f, 0.033f },
-                new[] { 0.012f, 0.026f, 0.033f, 0.042f, 0.043f, 0.034f, 0.013f },
-                new[] { 0.008f, 0.014f, 0.016f, 0.017f, 0.015f, 0.011f, 0.006f });
-            Loft("Wrist", palm, skin,
-                new[] { -0.122f, -0.112f, -0.096f, -0.080f, -0.070f },
-                new[] { 0.026f, 0.029f, 0.027f, 0.024f, 0.020f },
-                new[] { 0.016f, 0.018f, 0.017f, 0.015f, 0.011f });
-            Loft("Sleeve", palm, fabric,
-                new[] { -0.205f, -0.190f, -0.155f, -0.125f, -0.112f },
-                new[] { 0.036f, 0.037f, 0.035f, 0.032f, 0.030f },
-                new[] { 0.027f, 0.027f, 0.025f, 0.022f, 0.020f });
-            Loft("Cuff", palm, cuff,
-                new[] { -0.124f, -0.120f, -0.110f, -0.107f },
-                new[] { 0.032f, 0.034f, 0.032f, 0.029f },
-                new[] { 0.021f, 0.022f, 0.021f, 0.019f });
-
-            float[] xs = { 0.026f, 0.007f, -0.013f, -0.031f };
-            float[] zs = { 0.020f, 0.026f, 0.021f, 0.010f };
-            float[] lengths = { 0.073f, 0.083f, 0.076f, 0.060f };
-            float[] radii = { 0.0085f, 0.0090f, 0.0084f, 0.0071f };
-            for (int i = 0; i < 4; i++)
+            isLeft = left;
+            if (rightMesh == null) LoadMeshes();
+            if (skin == null)
             {
-                var digit = MakeDigit(palm, "Finger " + i,
-                    new Vector3(xs[i] * side, 0, zs[i]), lengths[i], radii[i]);
-                digit.spread = (1.5f - i) * 2.3f * side;
-                fingers.Add(digit);
+                skin = new Material(Resources.Load<Shader>("HandSkin")) { name = "Quest hand skin" };
+                skin.SetTexture("_MainTex", Resources.Load<Texture2D>("Hands/GripColor"));
+                skin.SetTexture("_BumpMap", Resources.Load<Texture2D>("Hands/GripNormal"));
             }
-            thumb = MakeDigit(palm, "Thumb", new Vector3(0.031f * side, -0.003f, -0.050f),
-                0.067f, 0.0105f);
-            ApplyPose(0, 0, 0);
+            model = new GameObject(left ? "Left hand anatomy" : "Right hand anatomy").transform;
+            model.SetParent(transform, false);
+            rendererHand = model.gameObject.AddComponent<SkinnedMeshRenderer>();
+            rendererHand.sharedMesh = left ? leftMesh : rightMesh;
+            rendererHand.sharedMaterial = skin;
+            rendererHand.localBounds = new Bounds(Vector3.zero, Vector3.one * .65f);
+            rendererHand.shadowCastingMode = ShadowCastingMode.Off;
+            rendererHand.receiveShadows = false;
+            SleeveVisual.Attach(model, left);
+        }
+
+        public void SetCalibration(Vector3 offset)
+        {
+            if (model == null || calibration == offset) return;
+            calibration = offset;
+            model.localPosition = new Vector3(isLeft ? -offset.x : offset.x, offset.y, offset.z);
         }
 
         public void SetPose(float grip, float trigger, bool thumbTouched)
@@ -65,117 +49,87 @@ namespace OfficeQuest
             float speed = Time.deltaTime * 9f;
             gripPose = Mathf.MoveTowards(gripPose, Mathf.Clamp01(grip), speed);
             triggerPose = Mathf.MoveTowards(triggerPose, Mathf.Clamp01(trigger), speed);
-            thumbPose = Mathf.MoveTowards(thumbPose, thumbTouched ? 1f : gripPose * 0.65f, speed);
-            ApplyPose(gripPose, triggerPose, thumbPose);
+            if (rendererHand == null) return;
+            rendererHand.SetBlendShapeWeight(0, gripPose * 100f);
+            rendererHand.SetBlendShapeWeight(1, triggerPose * 100f);
         }
 
-        private void ApplyPose(float grip, float trigger, float thumbTouch)
+        private static Vector3 ReadVector(BinaryReader reader)
         {
-            for (int i = 0; i < fingers.Count; i++)
-            {
-                Digit digit = fingers[i];
-                float curl = i == 0 ? Mathf.Max(trigger, grip * 0.30f) : grip;
-                digit.joints[0].localRotation = Quaternion.Euler(12f + curl * 43f, digit.spread * (1f - curl), 0);
-                digit.joints[1].localRotation = Quaternion.Euler(17f + curl * 48f, 0, 0);
-                digit.joints[2].localRotation = Quaternion.Euler(10f + curl * 35f, 0, 0);
-            }
-            if (thumb == null) return;
-            thumb.joints[0].localRotation = Quaternion.Euler(13f + grip * 13f, side * (48f - grip * 32f), -side * 16f);
-            thumb.joints[1].localRotation = Quaternion.Euler(16f + grip * 18f + thumbTouch * 7f, -side * grip * 15f, 0);
-            thumb.joints[2].localRotation = Quaternion.Euler(8f + grip * 21f, 0, 0);
+            return new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
         }
 
-        private static Digit MakeDigit(Transform parent, string name, Vector3 position, float length, float radius)
+        private static Vector3 Mirror(Vector3 v, bool left)
         {
-            var digit = new Digit();
-            float[] parts = { 0.43f, 0.32f, 0.25f };
-            Transform previous = parent;
-            float previousLength = 0;
-            for (int i = 0; i < 3; i++)
+            if (left) v.x = -v.x;
+            return v;
+        }
+
+        private static void LoadMeshes()
+        {
+            TextAsset data = Resources.Load<TextAsset>("Hands/RightGrip");
+            if (data == null) throw new InvalidOperationException("Missing hand mesh");
+            using (var reader = new BinaryReader(new MemoryStream(data.bytes)))
             {
-                var joint = new GameObject(name + " joint " + i).transform;
-                joint.SetParent(previous, false);
-                joint.localPosition = i == 0 ? position : Vector3.forward * previousLength;
-                digit.joints[i] = joint;
-                float segment = length * parts[i];
-                float r = radius * (1f - i * 0.12f);
-                Loft(name + " phalanx", joint, skin,
-                    new[] { -r * 0.60f, 0f, segment * 0.45f, segment * 0.85f, segment + r * 0.42f },
-                    new[] { r * 0.48f, r * 0.94f, r, r * 0.88f, r * 0.34f },
-                    new[] { r * 0.48f, r * 0.87f, r * 0.92f, r * 0.81f, r * 0.32f });
-                if (i == 2)
+                if (new string(reader.ReadChars(4)) != "SHND") throw new InvalidDataException("Invalid hand mesh");
+                int count = reader.ReadInt32(), indexCount = reader.ReadInt32();
+                var positions = new Vector3[3][];
+                var normals = new Vector3[3][];
+                for (int p = 0; p < 3; p++)
                 {
-                    var nailMesh = Loft(name + " nail", joint, nail,
-                        new[] { -0.007f, -0.005f, 0f, 0.005f, 0.007f },
-                        new[] { 0.001f, r * 0.54f, r * 0.61f, r * 0.48f, 0.001f },
-                        new[] { 0.0003f, 0.0010f, 0.0012f, 0.0009f, 0.0003f });
-                    nailMesh.localPosition = new Vector3(0, r * 0.79f, segment * 0.55f);
+                    positions[p] = new Vector3[count];
+                    normals[p] = new Vector3[count];
                 }
-                previous = joint;
-                previousLength = segment;
-            }
-            return digit;
-        }
-
-        private static void EnsureMaterials()
-        {
-            if (skin != null) return;
-            Shader shader = Resources.Load<Shader>("HandSkin");
-            skin = MakeMaterial(shader, "#C38B6D", 0.28f);
-            nail = MakeMaterial(shader, "#D5A591", 0.42f);
-            fabric = MakeMaterial(shader, "#354451", 0.12f);
-            cuff = MakeMaterial(shader, "#465866", 0.16f);
-        }
-
-        private static Material MakeMaterial(Shader shader, string hex, float smoothness)
-        {
-            ColorUtility.TryParseHtmlString(hex, out Color color);
-            var material = new Material(shader);
-            material.SetColor("_Color", color);
-            material.SetFloat("_Smoothness", smoothness);
-            return material;
-        }
-
-        private static Transform Loft(string name, Transform parent, Material material, float[] z, float[] rx, float[] ry)
-        {
-            const int sides = 16;
-            var vertices = new Vector3[z.Length * sides + 2];
-            var triangles = new List<int>(z.Length * sides * 6);
-            for (int ring = 0; ring < z.Length; ring++)
-            {
-                for (int j = 0; j < sides; j++)
+                var uv = new Vector2[count];
+                for (int i = 0; i < count; i++)
                 {
-                    float angle = j * Mathf.PI * 2f / sides;
-                    vertices[ring * sides + j] = new Vector3(Mathf.Cos(angle) * rx[ring], Mathf.Sin(angle) * ry[ring], z[ring]);
-                    if (ring == z.Length - 1) continue;
-                    int a = ring * sides + j, b = ring * sides + (j + 1) % sides;
-                    triangles.Add(a); triangles.Add(b); triangles.Add(a + sides);
-                    triangles.Add(b); triangles.Add(b + sides); triangles.Add(a + sides);
+                    for (int p = 0; p < 3; p++)
+                    {
+                        positions[p][i] = ReadVector(reader);
+                        normals[p][i] = ReadVector(reader);
+                    }
+                    uv[i] = new Vector2(reader.ReadSingle(), reader.ReadSingle());
                 }
+                var indices = new int[indexCount];
+                for (int i = 0; i < indexCount; i++) indices[i] = reader.ReadInt32();
+                rightMesh = CreateMesh(false, positions, normals, uv, indices);
+                leftMesh = CreateMesh(true, positions, normals, uv, indices);
             }
-            int firstCap = z.Length * sides, lastCap = firstCap + 1;
-            vertices[firstCap] = new Vector3(0, 0, z[0]);
-            vertices[lastCap] = new Vector3(0, 0, z[z.Length - 1]);
-            int lastRing = (z.Length - 1) * sides;
-            for (int j = 0; j < sides; j++)
+        }
+
+        private static Mesh CreateMesh(bool left, Vector3[][] positions, Vector3[][] normals, Vector2[] uv, int[] indices)
+        {
+            int count = uv.Length;
+            var vertices = new Vector3[count];
+            var baseNormals = new Vector3[count];
+            for (int i = 0; i < count; i++)
             {
-                int next = (j + 1) % sides;
-                triangles.Add(firstCap); triangles.Add(next); triangles.Add(j);
-                triangles.Add(lastCap); triangles.Add(lastRing + j); triangles.Add(lastRing + next);
+                vertices[i] = Mirror(positions[0][i], left);
+                baseNormals[i] = Mirror(normals[0][i], left);
             }
-            var mesh = new Mesh { name = name };
+            var triangles = (int[])indices.Clone();
+            if (left)
+                for (int i = 0; i < triangles.Length; i += 3)
+                    (triangles[i + 1], triangles[i + 2]) = (triangles[i + 2], triangles[i + 1]);
+            var mesh = new Mesh { name = left ? "Left grip" : "Right grip" };
             mesh.vertices = vertices;
-            mesh.SetTriangles(triangles, 0);
-            mesh.RecalculateNormals();
+            mesh.normals = baseNormals;
+            mesh.uv = uv;
+            mesh.triangles = triangles;
+            mesh.RecalculateTangents();
+            for (int p = 1; p < 3; p++)
+            {
+                var dv = new Vector3[count];
+                var dn = new Vector3[count];
+                for (int i = 0; i < count; i++)
+                {
+                    dv[i] = Mirror(positions[p][i], left) - vertices[i];
+                    dn[i] = Mirror(normals[p][i], left) - baseNormals[i];
+                }
+                mesh.AddBlendShapeFrame(p == 1 ? "Grip" : "Trigger", 100f, dv, dn, null);
+            }
             mesh.RecalculateBounds();
-            var obj = new GameObject(name);
-            obj.transform.SetParent(parent, false);
-            obj.AddComponent<MeshFilter>().sharedMesh = mesh;
-            var renderer = obj.AddComponent<MeshRenderer>();
-            renderer.sharedMaterial = material;
-            renderer.shadowCastingMode = ShadowCastingMode.Off;
-            renderer.receiveShadows = false;
-            return obj.transform;
+            return mesh;
         }
     }
 }
