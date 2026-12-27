@@ -217,6 +217,15 @@ public static class StanleyMapImporter
                     : spec.name.IndexOf("computerscreens", StringComparison.OrdinalIgnoreCase) >= 0 ? .3f : 0f);
             material.enableInstancing = true;
             if (material.HasProperty("_Mode")) ConfigureRenderMode(material, spec.mode, spec.cutoff);
+            // The original window shader uses refraction and its own tint. Its
+            // serialized _Color is white, so using it directly makes opaque panes.
+            if (!menu && spec.mode >= 2 &&
+                spec.name.IndexOf("glasswindow", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                bool frosted = spec.name.IndexOf("frosted", StringComparison.OrdinalIgnoreCase) >= 0;
+                material.color = new Color(.38f, .53f, .51f, frosted ? .16f : .09f);
+                material.SetInt("_Cull", (int)CullMode.Off);
+            }
             if (!string.IsNullOrEmpty(spec.texture))
             {
                 var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(rootPath + "/Textures/" + spec.texture);
@@ -241,6 +250,7 @@ public static class StanleyMapImporter
         var objects = new GameObject[data.nodes.Length];
         var inactiveVariants = new bool[data.nodes.Length];
         var lightmapBindings = new List<ImportedLightmaps.Binding>();
+        var streamingAreas = new List<Transform>();
         for (int i = 0; i < objects.Length; i++)
         {
             var node = data.nodes[i];
@@ -251,6 +261,14 @@ public static class StanleyMapImporter
             obj.transform.localPosition = node.position;
             obj.transform.localRotation = node.rotation;
             obj.transform.localScale = node.scale;
+            // The starting route remains resident. Other map sections can be
+            // activated independently as the player approaches them.
+            if (!menu && node.parent < 0 && node.name.StartsWith("Area_", StringComparison.Ordinal))
+            {
+                string[] parts = node.name.Split('_');
+                if (parts.Length > 1 && int.TryParse(parts[1], out int area) && area > 6 && area != 27)
+                    streamingAreas.Add(obj.transform);
+            }
             // The original scene opens these two panels when the hall is entered.
             if (!menu && node.colliders != null && node.colliders.Length > 0 && node.mesh >= 0 &&
                 (node.name == "theroomleftdoor" || node.name == "theroomrightdoor"))
@@ -295,6 +313,10 @@ public static class StanleyMapImporter
                     lightmapBindings.Add(new ImportedLightmaps.Binding
                     { renderer = renderer, index = node.lightmap, scaleOffset = node.lightmapST });
             }
+            // These additional source doors use box colliders and conventional hinges.
+            bool hinged = !menu && (node.door || (node.mesh >= 0 &&
+                node.colliders != null && node.colliders.Any(c => c.kind == "BoxCollider") &&
+                IsAdditionalHingedDoor(node.name)));
             foreach (var col in menu || node.name == "theroomrightdoor (1)"
                 ? Array.Empty<ColliderSpec>() : node.colliders ?? Array.Empty<ColliderSpec>())
             {
@@ -318,12 +340,16 @@ public static class StanleyMapImporter
                         capsule.direction = col.direction;
                         break;
                     case "MeshCollider":
-                        if (!node.door && col.mesh >= 0)
+                        if (!hinged && col.mesh >= 0)
                             obj.AddComponent<MeshCollider>().sharedMesh = meshes[col.mesh];
                         break;
                 }
             }
-            if (!menu && node.door) obj.AddComponent<ImportedHingedDoor>();
+            if (hinged)
+            {
+                var door = obj.AddComponent<ImportedHingedDoor>();
+                if (node.name == "bossentrancedoor1") door.SetOpeningAngle(-95f);
+            }
         }
 
         // Limit dynamic lights for the standalone headset.
@@ -358,7 +384,28 @@ public static class StanleyMapImporter
         fill.cullingMask = ~(1 << MenuBackdrop.Layer);
         }
         root.AddComponent<ImportedLightmaps>().Configure(lightmaps.ToArray(), lightmapBindings.ToArray(), menu, !menu);
+        if (!menu && streamingAreas.Count > 0)
+            root.AddComponent<MapAreaVisibility>().Configure(streamingAreas.ToArray());
         return root;
+    }
+
+    private static bool IsAdditionalHingedDoor(string name)
+    {
+        switch (name)
+        {
+            case "meetingroomdoor":
+            case "meetingroomdoorexit":
+            case "maintanenceexitdoor":
+            case "phonedoor":
+            case "staircasedoor":
+            case "broomclosetdoor":
+            case "executivebathroomdoor":
+            case "bossentrancedoor":
+            case "bossentrancedoor1":
+                return true;
+            default:
+                return false;
+        }
     }
 
     private static bool IsHiddenSurfaceMaterial(string name)

@@ -78,7 +78,13 @@ public static class DesktopSmokeTest
             }
             if (stage == 2)
             {
-                if (!director.ActiveCue.StartsWith("intro_2_")) return;
+                if (!Field<bool>(director, "openingFinished")) return;
+                var voice = Field<AudioSource>(director, "voice");
+                if (director.ActiveCue != "" || director.Caption != "" || voice.isPlaying || voice.clip != null)
+                    throw new Exception("Skipping did not stop the opening narration.");
+                using (var frames = new IntroFrames())
+                    if (!frames.Load() || !frames.Show(10f) || frames.Texture == null)
+                        throw new Exception("Opening frame fallback could not decode.");
                 var door = Array.Find(UnityEngine.Object.FindObjectsByType<ImportedHingedDoor>(FindObjectsSortMode.None),
                     d => d.name == "427door");
                 if (door == null) throw new Exception("Door 427 not found.");
@@ -104,7 +110,7 @@ public static class DesktopSmokeTest
             }
             if (stage == 4 && director.ActiveCue.StartsWith("intro_1_"))
             {
-                Debug.Log("[DesktopSmokeTest] PASS: menu, opening movie, skip, door 427, pause and restart.");
+                Debug.Log("[DesktopSmokeTest] PASS: menu, opening movie, fallback frames, skip, portals, door 427, pause and restart.");
                 Finish(0);
             }
         }
@@ -123,8 +129,13 @@ public static class DesktopSmokeTest
 
     private static void CheckPortal(OfficePortals portals)
     {
-        if (portals == null || !portals.Available || !portals.HasRightPair) throw new Exception("Portal pairs unavailable.");
+        if (portals == null || !portals.Available || !portals.HasRightPair || !portals.HasLoungePair) throw new Exception("Portal pairs unavailable.");
         var ends = Field<Transform[]>(portals, "ends");
+        Transform lounge = ends[5];
+        while (lounge.parent != null && lounge.parent.name != "Map 1 local geometry") lounge = lounge.parent;
+        if (!portals.IsDestinationNear(lounge, ends[4].position, 10f) ||
+            portals.IsDestinationNear(lounge, new Vector3(10000, 10000, 10000), 10f))
+            throw new Exception("Lounge area prefetch failed.");
         var rig = new GameObject("Portal test rig");
         var head = new GameObject("Portal test head").transform;
         head.SetParent(rig.transform, false);

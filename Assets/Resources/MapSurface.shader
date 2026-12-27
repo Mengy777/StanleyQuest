@@ -13,12 +13,14 @@ Shader "OfficeQuest/MapSurface"
         [HideInInspector] _SrcBlend ("Source blend", Float) = 1
         [HideInInspector] _DstBlend ("Destination blend", Float) = 0
         [HideInInspector] _ZWrite ("Depth write", Float) = 1
+        [HideInInspector] _Cull ("Culling", Float) = 2
     }
     SubShader
     {
         Tags { "RenderType"="Opaque" }
         Blend [_SrcBlend] [_DstBlend]
         ZWrite [_ZWrite]
+        Cull [_Cull]
         Pass
         {
             CGPROGRAM

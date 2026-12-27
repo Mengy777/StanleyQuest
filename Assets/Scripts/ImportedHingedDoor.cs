@@ -12,6 +12,8 @@ namespace OfficeQuest
         private bool open;
         public event System.Action Opened;
 
+        public void SetOpeningAngle(float value) { openingAngle = value; }
+
         private void Awake()
         {
             closedRotation = transform.localRotation;

@@ -45,7 +45,7 @@ namespace OfficeQuest
         private int selectedPassage;
         private Line currentLine;
         private float remaining, elapsed;
-        private bool started, paused, openingFinished;
+        private bool started, paused, openingFinished, suppressCurrentVolumes;
         public string Caption { get; private set; } = "";
         public string ActiveCue { get; private set; } = "";
         public int VolumeCount => volumes.Count;
@@ -129,10 +129,19 @@ namespace OfficeQuest
             if (skipped)
             {
                 queue.Clear();
+                pending.Clear();
+                suppressCurrentVolumes = true;
                 remaining = elapsed = 0;
                 currentLine = null;
                 ActiveCue = Caption = "";
-                if (voice != null && Application.isPlaying) voice.Stop();
+                if (voice != null && Application.isPlaying)
+                {
+                    voice.Stop();
+                    voice.clip = null;
+                }
+                // Skipping the opening also skips its follow-up narration.
+                // Scene triggers resume when the player enters the office.
+                return;
             }
             foreach (string cue in OfficeExit) Schedule(cue, 0, true);
         }
@@ -150,7 +159,7 @@ namespace OfficeQuest
         {
             if (!started || paused) return;
             float dt = Mathf.Max(0, deltaTime);
-            if (map != null && selectedPassage == 0)
+            if (openingFinished && map != null && selectedPassage == 0)
             {
                 Vector3 local = map.InverseTransformPoint(playerPosition - Vector3.up * .65f);
                 if (hasLeftPassage && NearPassage(local, leftPassage)) selectedPassage = 1;
@@ -159,9 +168,20 @@ namespace OfficeQuest
             // Test the player's torso height in each original scene volume.
             foreach (var volume in volumes)
             {
+                if (!openingFinished) break;
+                if (!volume.transform.gameObject.activeInHierarchy)
+                {
+                    volume.inside = false;
+                    continue;
+                }
                 Vector3 local = volume.transform.InverseTransformPoint(playerPosition - Vector3.up * .65f);
                 Vector3 d = local - volume.entry.center, half = volume.entry.size * .5f;
                 bool inside = Mathf.Abs(d.x) <= half.x && Mathf.Abs(d.y) <= half.y && Mathf.Abs(d.z) <= half.z;
+                if (suppressCurrentVolumes)
+                {
+                    volume.inside = inside;
+                    continue;
+                }
                 if (inside && !volume.inside && (!volume.entry.once || !volume.fired))
                 {
                     volume.fired = true;
@@ -176,6 +196,7 @@ namespace OfficeQuest
                 }
                 volume.inside = inside;
             }
+            if (openingFinished) suppressCurrentVolumes = false;
             // Preserve scene event order when several delayed cues become due together.
             for (int i = 0; i < pending.Count;)
             {
@@ -267,7 +288,8 @@ namespace OfficeQuest
 
         public void Reset()
         {
-            started = false; paused = false; openingFinished = false; remaining = 0; elapsed = 0; currentLine = null;
+            started = false; paused = false; openingFinished = false; suppressCurrentVolumes = false;
+            remaining = 0; elapsed = 0; currentLine = null;
             selectedPassage = 0;
             Caption = ""; ActiveCue = ""; TriggeredCount = 0;
             queue.Clear(); pending.Clear(); scheduledOnce.Clear(); disabled.Clear();

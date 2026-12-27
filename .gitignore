@@ -18,6 +18,8 @@ MemoryCaptures/
 .DS_Store
 Assets/ThirdPartyGameData/
 /Assets/ThirdPartyGameData.meta
+/Assets/StreamingAssets/
+/Assets/StreamingAssets.meta
 LocalGameData/
 
 /Dependencies/

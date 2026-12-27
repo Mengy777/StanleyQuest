@@ -19,6 +19,7 @@ namespace OfficeQuest
         private NarrativeDirector narrative;
         private VrOpening opening;
         private OfficePortals portals;
+        private MapAreaVisibility areaVisibility;
         private bool openingNotified;
         private GameObject importedMap;
         private VrPointer pointer, otherPointer;
@@ -157,6 +158,7 @@ namespace OfficeQuest
                 menu = gameObject.AddComponent<VrMainMenu>();
                 var map = GameObject.Find("Map 1 local geometry");
                 importedMap = map;
+                areaVisibility = map != null ? map.GetComponent<MapAreaVisibility>() : null;
                 menu.Initialize(map);
                 var voice = gameObject.AddComponent<AudioSource>();
                 voice.playOnAwake = false;
@@ -353,9 +355,16 @@ namespace OfficeQuest
             opening?.SetPaused(false);
             if (opening != null)
             {
-                if (!opening.Started) opening.Begin(head);
+                if (!opening.Finished && importedMap != null && importedMap.activeSelf)
+                    importedMap.SetActive(false);
+                if (!opening.Started)
+                {
+                    opening.Begin(head);
+                }
                 opening.Tick(Time.unscaledDeltaTime, interact);
                 if (!opening.Ready) return;
+                if (opening.Finished && importedMap != null && !importedMap.activeSelf)
+                    importedMap.SetActive(true);
             }
             narrative?.Begin();
             if (opening != null && opening.Finished && !openingNotified)
@@ -365,6 +374,9 @@ namespace OfficeQuest
             }
             if (opening != null && !opening.Finished)
             {
+                if (importedMap != null && importedMap.activeSelf) importedMap.SetActive(false);
+                leftHand.gameObject.SetActive(false);
+                rightHand.gameObject.SetActive(false);
                 portals?.ResetTracking();
                 narrative?.Tick(head.position, Time.unscaledDeltaTime);
                 hud.SetSubtitle(menu == null || menu.Subtitles ? narrative?.Caption : "");
@@ -372,6 +384,7 @@ namespace OfficeQuest
                 return;
             }
             view.backgroundColor = new Color(.12f, .18f, .22f);
+            areaVisibility?.UpdateVisible(head.position, portals);
 
             Vector3 forward = Vector3.ProjectOnPlane(head.forward, Vector3.up).normalized;
             if (forward.sqrMagnitude < 0.01f) forward = rig.forward;
@@ -381,6 +394,7 @@ namespace OfficeQuest
             if (step.magnitude > 1) step.Normalize();
             body.Move((step * (menu != null ? menu.WalkSpeed : 1.65f) + Vector3.down * 0.4f) * Time.deltaTime);
             portals?.Traverse(rig, head, body, Time.unscaledDeltaTime);
+            areaVisibility?.UpdateVisible(head.position, portals);
             focused = null;
             if (Physics.Raycast(aimRay, out RaycastHit hit, 5f, ~0, QueryTriggerInteraction.Ignore))
             {

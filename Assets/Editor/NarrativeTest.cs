@@ -1,9 +1,11 @@
 using System;
+using System.IO;
+using System.Linq;
 using OfficeQuest;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
-using UnityEngine.Video;
+using UnityEngine.Rendering;
 
 public static class NarrativeTest
 {
@@ -18,6 +20,12 @@ public static class NarrativeTest
             Check(root != null, "Map root is missing.");
             Check(Array.Exists(root.GetComponentsInChildren<ImportedHingedDoor>(true),
                 door => door.name == "427door"), "Door 427 is missing.");
+            Check(root.GetComponent<MapAreaVisibility>() != null &&
+                root.GetComponent<MapAreaVisibility>().AreaCount >= 10, "Expanded areas are missing.");
+            var doors = root.GetComponentsInChildren<ImportedHingedDoor>(true);
+            Check(doors.Any(door => door.name == "broomclosetdoor") &&
+                doors.Any(door => door.name == "staircasedoor") &&
+                doors.Any(door => door.name == "bossentrancedoor"), "Branch doors are missing.");
             var asset = Resources.Load<TextAsset>("Story/Map1Story");
             Check(asset != null, "Local story metadata is missing.");
             var entries = JsonUtility.FromJson<Entries>(asset.text).entries;
@@ -26,13 +34,25 @@ public static class NarrativeTest
             var director = new NarrativeDirector(root.transform, source.AddComponent<AudioSource>());
             Check(director.VolumeCount == entries.Length, "Some trigger paths did not resolve.");
             Check(director.HasBothPassages, "Two-door passage markers are missing.");
-            Check(Resources.Load<VideoClip>("StoryVideo/intro") != null, "Opening movie is missing.");
+            Check(File.Exists("Assets/StreamingAssets/StanleyQuest/intro.mp4"), "Streaming opening movie is missing.");
+            var frames = Resources.Load<TextAsset>("StoryVideo/intro-frames");
+            Check(frames != null && IntroFrames.ValidHeader(frames.bytes), "Opening frame fallback is missing.");
+            var glass = root.GetComponentsInChildren<Renderer>(true)
+                .SelectMany(renderer => renderer.sharedMaterials)
+                .Where(material => material != null && material.name.IndexOf("glasswindow", StringComparison.OrdinalIgnoreCase) >= 0)
+                .Distinct().ToArray();
+            Check(glass.Length > 0, "Window glass is missing.");
+            Check(glass.All(material => material.color.a > 0 && material.color.a < .3f &&
+                material.GetFloat("_ZWrite") == 0 && material.GetFloat("_Cull") == (float)CullMode.Off &&
+                material.renderQueue == (int)RenderQueue.Transparent), "Window glass is opaque.");
             Check(Resources.Load<AudioClip>("StoryAudio/intro_1_00") != null, "Opening voice is missing.");
             Check(Resources.Load<AudioClip>("StoryAudio/two_doors_00") != null, "Door narration is missing.");
             Check(Array.Exists(root.GetComponentsInChildren<Transform>(true), t => t.name == "officeCentrance_EasyPortal") &&
                 Array.Exists(root.GetComponentsInChildren<Transform>(true), t => t.name == "officeCexit_EasyPortal") &&
                 Array.Exists(root.GetComponentsInChildren<Transform>(true), t => t.name == "rightdoor1_EasyPortal") &&
-                Array.Exists(root.GetComponentsInChildren<Transform>(true), t => t.name == "rightdoor2_EasyPortal"),
+                Array.Exists(root.GetComponentsInChildren<Transform>(true), t => t.name == "rightdoor2_EasyPortal") &&
+                Array.Exists(root.GetComponentsInChildren<Transform>(true), t => t.name == "lounge2entrance_EasyPortal") &&
+                Array.Exists(root.GetComponentsInChildren<Transform>(true), t => t.name == "lounge2exit_EasyPortal"),
                 "Office portal pair is missing.");
 
             Vector3 outside = new Vector3(10000, 10000, 10000);
@@ -46,12 +66,23 @@ public static class NarrativeTest
             director.SetPaused(false);
             director.OpeningFinished(true);
             director.Tick(outside, .01f);
-            Check(director.ActiveCue == "intro_2_00" && !string.IsNullOrEmpty(director.Caption),
-                "Skipping the opening did not start the office narration.");
+            Check(director.ActiveCue == "" && director.Caption == "",
+                "Skipping the opening did not stop its narration.");
             director.Tick(outside, 120f);
             director.OpeningFinished(true);
             director.Tick(outside, 1.6f);
-            Check(director.ActiveCue == "", "Office-exit narration repeated.");
+            Check(director.ActiveCue == "", "Skipped narration repeated.");
+
+            director.Reset();
+            director.Begin();
+            director.OpeningFinished(false);
+            bool reachedOfficeNarration = false;
+            for (int i = 0; i < 1200 && !reachedOfficeNarration; i++)
+            {
+                director.Tick(outside, .1f);
+                reachedOfficeNarration = director.ActiveCue == "intro_2_00";
+            }
+            Check(reachedOfficeNarration, "Unskipped opening lost its office narration.");
 
             director.Reset();
             director.Begin();
@@ -60,6 +91,12 @@ public static class NarrativeTest
             Transform target = root.transform;
             foreach (string part in first.path.Split('/')) target = target.GetChild(int.Parse(part));
             Vector3 inside = target.TransformPoint(first.center) + Vector3.up * .65f;
+            director.Tick(inside, .01f);
+            Check(director.TriggeredCount == 0, "Scene triggers ran during the opening.");
+            director.OpeningFinished(true);
+            director.Tick(inside, .01f);
+            Check(director.TriggeredCount == 0, "Skip replayed a trigger already surrounding the player.");
+            director.Tick(outside, .01f);
             director.Tick(inside, .01f);
             Check(director.TriggeredCount > 0, "Entering the scene volume did not trigger narration.");
             int count = director.TriggeredCount;
@@ -70,6 +107,7 @@ public static class NarrativeTest
 
             director.Reset();
             director.Begin();
+            director.OpeningFinished(true);
             var markers = root.GetComponentsInChildren<Transform>(true);
             var right = Array.Find(markers, t => t.name == "rightdoor1_EasyPortal");
             director.Tick(right.TransformPoint(new Vector3(0, .8f, 0)) + Vector3.up * .65f, .01f);
@@ -77,6 +115,7 @@ public static class NarrativeTest
 
             director.Reset();
             director.Begin();
+            director.OpeningFinished(true);
             director.Tick(outside, 120f);
             var kill = Array.Find(entries, entry => entry.action == "kill");
             Check(kill != null, "Scene stop command is missing.");
