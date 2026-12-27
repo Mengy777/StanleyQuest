@@ -200,10 +200,11 @@ def make_mesh(source, output):
                 uv3=[nearest(mapped[i],chart)[0] or skin_uv[i] for i in ids]
             triangle_uv.append(uv3)
         cache.write_text(json.dumps({'vertices':skin_uv,'triangles':triangle_uv},separators=(',',':')),encoding='utf8')
-    base={'Index':[25,38,20],'Middle':[43,57,34],'Ring':[46,60,35],'Little':[49,62,36],'Thumb':[30,38]}
-    grip={**base,'Middle':[65,75,49],'Ring':[67,76,50],'Little':[69,78,51],'Thumb':[38,47]}
+    base={'Index':[20,27,15],'Middle':[20,28,17],'Ring':[23,30,18],'Little':[26,33,20],'Thumb':[22,28]}
+    grip={**base,'Middle':[55,68,43],'Ring':[57,70,44],'Little':[59,72,46],'Thumb':[30,38]}
     trigger={**base,'Index':[60,70,42]}
-    poses=[skin(hand,posed(hand,a)) for a in (base,grip,trigger)]
+    thumb={**base,'Thumb':[42,52]}
+    poses=[skin(hand,posed(hand,a)) for a in (base,grip,trigger,thumb)]
     hw=hand.position('Wrist_R'); hm=hand.position('Middle_Proximal_R')
     hb=basis(sub(hm,hw),sub(hand.position('Index_Proximal_R'),hand.position('Little_Proximal_R')))
     palmar=scale(hb[2],-1)

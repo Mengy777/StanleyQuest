@@ -14,7 +14,11 @@ namespace OfficeQuest
         private SkinnedMeshRenderer rendererHand;
         private bool isLeft;
         private Vector3 calibration;
-        private float gripPose, triggerPose;
+        private float gripPose = .30f, triggerPose, thumbPose;
+
+        // End of the cuff in the tracked grip's local space.
+        public Vector3 SleeveEndLocal => (model != null ? model.localPosition : Vector3.zero) +
+            new Vector3(isLeft ? -.021f : .021f, 0, 0) + new Vector3(0, .35f, .93675f) * -.086f;
 
         public void Initialize(bool left)
         {
@@ -34,6 +38,7 @@ namespace OfficeQuest
             rendererHand.localBounds = new Bounds(Vector3.zero, Vector3.one * .65f);
             rendererHand.shadowCastingMode = ShadowCastingMode.Off;
             rendererHand.receiveShadows = false;
+            rendererHand.SetBlendShapeWeight(0, gripPose * 100f);
             SleeveVisual.Attach(model, left);
         }
 
@@ -47,11 +52,14 @@ namespace OfficeQuest
         public void SetPose(float grip, float trigger, bool thumbTouched)
         {
             float speed = Time.deltaTime * 9f;
-            gripPose = Mathf.MoveTowards(gripPose, Mathf.Clamp01(grip), speed);
+            // A relaxed hand still wraps around the held controller.
+            gripPose = Mathf.MoveTowards(gripPose, Mathf.Lerp(.30f, 1f, Mathf.Clamp01(grip)), speed);
             triggerPose = Mathf.MoveTowards(triggerPose, Mathf.Clamp01(trigger), speed);
+            thumbPose = Mathf.MoveTowards(thumbPose, thumbTouched ? 1 : 0, speed);
             if (rendererHand == null) return;
             rendererHand.SetBlendShapeWeight(0, gripPose * 100f);
             rendererHand.SetBlendShapeWeight(1, triggerPose * 100f);
+            rendererHand.SetBlendShapeWeight(2, thumbPose * 100f);
         }
 
         private static Vector3 ReadVector(BinaryReader reader)
@@ -73,9 +81,9 @@ namespace OfficeQuest
             {
                 if (new string(reader.ReadChars(4)) != "SHND") throw new InvalidDataException("Invalid hand mesh");
                 int count = reader.ReadInt32(), indexCount = reader.ReadInt32();
-                var positions = new Vector3[3][];
-                var normals = new Vector3[3][];
-                for (int p = 0; p < 3; p++)
+                var positions = new Vector3[4][];
+                var normals = new Vector3[4][];
+                for (int p = 0; p < 4; p++)
                 {
                     positions[p] = new Vector3[count];
                     normals[p] = new Vector3[count];
@@ -83,7 +91,7 @@ namespace OfficeQuest
                 var uv = new Vector2[count];
                 for (int i = 0; i < count; i++)
                 {
-                    for (int p = 0; p < 3; p++)
+                    for (int p = 0; p < 4; p++)
                     {
                         positions[p][i] = ReadVector(reader);
                         normals[p][i] = ReadVector(reader);
@@ -117,7 +125,7 @@ namespace OfficeQuest
             mesh.uv = uv;
             mesh.triangles = triangles;
             mesh.RecalculateTangents();
-            for (int p = 1; p < 3; p++)
+            for (int p = 1; p < 4; p++)
             {
                 var dv = new Vector3[count];
                 var dn = new Vector3[count];
@@ -126,7 +134,7 @@ namespace OfficeQuest
                     dv[i] = Mirror(positions[p][i], left) - vertices[i];
                     dn[i] = Mirror(normals[p][i], left) - baseNormals[i];
                 }
-                mesh.AddBlendShapeFrame(p == 1 ? "Grip" : "Trigger", 100f, dv, dn, null);
+                mesh.AddBlendShapeFrame(p == 1 ? "Grip" : p == 2 ? "Trigger" : "Thumb", 100f, dv, dn, null);
             }
             mesh.RecalculateBounds();
             return mesh;

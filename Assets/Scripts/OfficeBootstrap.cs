@@ -11,6 +11,7 @@ namespace OfficeQuest
     {
         private Transform rig, head, leftHand, rightHand;
         private HandVisual leftVisual, rightVisual;
+        private PlayerBodyVisual playerBody;
         private Camera view;
         private CharacterController body;
         private VrHud hud;
@@ -142,6 +143,7 @@ namespace OfficeQuest
             rightHand = MakeHand("Right hand", false);
             leftVisual = leftHand.GetComponent<HandVisual>();
             rightVisual = rightHand.GetComponent<HandVisual>();
+            playerBody = new PlayerBodyVisual(rig);
             pointer = new VrPointer();
             otherPointer = new VrPointer();
             hud = new VrHud(head);
@@ -211,15 +213,16 @@ namespace OfficeQuest
                 }
                 var left = InputDevices.GetDeviceAtXRNode(XRNode.LeftHand);
                 var right = InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
-                leftHand.gameObject.SetActive(left.isValid);
-                rightHand.gameObject.SetActive(right.isValid);
-                if (left.isValid)
+                bool leftTracked = IsGripTracked(left), rightTracked = IsGripTracked(right);
+                leftHand.gameObject.SetActive(leftTracked);
+                rightHand.gameObject.SetActive(rightTracked);
+                if (leftTracked)
                 {
                     ApplyPose(left, leftHand);
                     if (menu != null) leftVisual.SetCalibration(menu.HandOffset);
                     ApplyHandPose(left, leftVisual);
                 }
-                if (right.isValid)
+                if (rightTracked)
                 {
                     ApplyPose(right, rightHand);
                     if (menu != null) rightVisual.SetCalibration(menu.HandOffset);
@@ -242,6 +245,8 @@ namespace OfficeQuest
                 }
                 left.TryGetFeatureValue(CommonUsages.triggerButton, out bool lt);
                 right.TryGetFeatureValue(CommonUsages.triggerButton, out bool rt);
+                lt &= leftTracked;
+                rt &= rightTracked;
                 left.TryGetFeatureValue(CommonUsages.secondaryButton, out bool ly);
                 right.TryGetFeatureValue(CommonUsages.secondaryButton, out bool rb);
                 toggleMenu = (ly || rb) && !previousMenu;
@@ -249,13 +254,13 @@ namespace OfficeQuest
                 interact = (lt && !previousLeft) || (rt && !previousRight);
                 if (lt && !previousLeft) pointerLeft = true;
                 if (rt && !previousRight) pointerLeft = false;
-                if (!left.isValid) pointerLeft = false;
-                if (!right.isValid && left.isValid) pointerLeft = true;
-                if (pointerLeft && left.isValid)
+                if (!leftTracked) pointerLeft = false;
+                if (!rightTracked && leftTracked) pointerLeft = true;
+                if (pointerLeft && leftTracked)
                     aimRay = controllerAim.GetRay(true, rig, leftHand, floorOrigin);
-                else if (right.isValid)
+                else if (rightTracked)
                     aimRay = controllerAim.GetRay(false, rig, rightHand, floorOrigin);
-                if (left.isValid && right.isValid)
+                if (leftTracked && rightTracked)
                 {
                     hasOtherRay = true;
                     otherRay = pointerLeft ? controllerAim.GetRay(false, rig, rightHand, floorOrigin)
@@ -363,6 +368,28 @@ namespace OfficeQuest
                 else hud.SetSubtitle("");
             }
             else hud.SetSubtitle(currentSubtitle);
+        }
+
+        private void LateUpdate()
+        {
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+            if (selfTesting) return;
+#endif
+            if (playerBody != null && head != null)
+                playerBody.Tick(head, leftHand, leftVisual, rightHand, rightVisual, Time.unscaledDeltaTime);
+        }
+
+        private void OnDestroy()
+        {
+            playerBody?.Dispose();
+        }
+
+        private static bool IsGripTracked(UnityEngine.XR.InputDevice device)
+        {
+            if (!device.isValid) return false;
+            if (device.TryGetFeatureValue(CommonUsages.isTracked, out bool tracked) && !tracked) return false;
+            return device.TryGetFeatureValue(CommonUsages.devicePosition, out Vector3 _) &&
+                device.TryGetFeatureValue(CommonUsages.deviceRotation, out Quaternion _);
         }
 
         private void ApplyPose(UnityEngine.XR.InputDevice device, Transform target)

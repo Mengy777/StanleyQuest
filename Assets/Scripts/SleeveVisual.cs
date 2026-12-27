@@ -9,17 +9,23 @@ namespace OfficeQuest
         private static Material jacket, shirt;
         private static Mesh rightJacket, leftJacket, rightShirt, leftShirt;
 
+        public static Material Jacket { get { EnsureMaterials(); return jacket; } }
+        public static Material Shirt { get { EnsureMaterials(); return shirt; } }
+
+        private static void EnsureMaterials()
+        {
+            if (jacket != null) return;
+            var shader = Resources.Load<Shader>("HandSkin");
+            var weave = MakeWeave();
+            jacket = Fabric(shader, weave, new Color(.13f, .17f, .21f), "Suit fabric");
+            shirt = Fabric(shader, weave, new Color(.77f, .76f, .69f), "Shirt cuff");
+            rightJacket = MakeMesh(false, false); leftJacket = MakeMesh(true, false);
+            rightShirt = MakeMesh(false, true); leftShirt = MakeMesh(true, true);
+        }
+
         public static void Attach(Transform parent, bool left)
         {
-            if (jacket == null)
-            {
-                var shader = Resources.Load<Shader>("HandSkin");
-                var weave = MakeWeave();
-                jacket = Fabric(shader, weave, new Color(.13f, .17f, .21f), "Suit fabric");
-                shirt = Fabric(shader, weave, new Color(.77f, .76f, .69f), "Shirt cuff");
-                rightJacket = MakeMesh(false, false); leftJacket = MakeMesh(true, false);
-                rightShirt = MakeMesh(false, true); leftShirt = MakeMesh(true, true);
-            }
+            EnsureMaterials();
             Add(parent, "Suit sleeve", left ? leftJacket : rightJacket, jacket);
             Add(parent, "Shirt cuff", left ? leftShirt : rightShirt, shirt);
         }
@@ -69,11 +75,11 @@ namespace OfficeQuest
             Vector3 outside = Vector3.right;
             // Distance along the wrist, thickness and width in metres.
             float[] along = cuff ? new[] { -.073f, -.057f, -.047f, -.046f }
-                : new[] { -.32f, -.22f, -.13f, -.080f, -.067f, -.066f };
+                : new[] { -.090f, -.084f, -.080f, -.073f, -.067f, -.066f };
             float[] thick = cuff ? new[] { .030f, .028f, .027f, .024f }
-                : new[] { .044f, .040f, .036f, .032f, .031f, .028f };
+                : new[] { .033f, .032f, .032f, .031f, .031f, .028f };
             float[] wide = cuff ? new[] { .043f, .042f, .041f, .037f }
-                : new[] { .052f, .049f, .046f, .044f, .044f, .041f };
+                : new[] { .046f, .045f, .044f, .044f, .044f, .041f };
             var vertices = new Vector3[along.Length * (sides + 1)];
             var uv = new Vector2[vertices.Length];
             var triangles = new int[(along.Length - 1) * sides * 6];

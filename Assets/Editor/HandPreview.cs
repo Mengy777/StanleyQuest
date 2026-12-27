@@ -6,6 +6,54 @@ using UnityEngine;
 
 public static class HandPreview
 {
+    [MenuItem("StanleyQuest/Preview articulated arms")]
+    public static void RenderArms()
+    {
+        EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+        RenderSettings.ambientLight = new Color(.55f, .55f, .55f);
+        var light = new GameObject("Preview light").AddComponent<Light>();
+        light.type = LightType.Directional; light.intensity = 1.1f;
+        light.transform.rotation = Quaternion.Euler(35, -40, 0);
+        var rig = new GameObject("Rig").transform;
+        var head = new GameObject("Head").transform;
+        head.SetParent(rig, false); head.localPosition = new Vector3(0, 1.65f, 0);
+        var left = new GameObject("Left grip").transform;
+        var right = new GameObject("Right grip").transform;
+        left.SetParent(rig, false); right.SetParent(rig, false);
+        var lv = left.gameObject.AddComponent<HandVisual>(); lv.Initialize(true);
+        var rv = right.gameObject.AddComponent<HandVisual>(); rv.Initialize(false);
+        var body = new PlayerBodyVisual(rig);
+        var camera = new GameObject("Preview camera").AddComponent<Camera>();
+        camera.enabled = false; camera.stereoTargetEye = StereoTargetEyeMask.None;
+        camera.clearFlags = CameraClearFlags.SolidColor;
+        camera.backgroundColor = new Color(.12f, .17f, .22f);
+        camera.nearClipPlane = .025f; camera.fieldOfView = 90;
+        var target = new RenderTexture(1024, 576, 24); camera.targetTexture = target;
+        string folder = Path.GetFullPath("Builds/Previews"); Directory.CreateDirectory(folder);
+        var poses = new[] {
+            new Vector3(.22f, -.22f, .42f), new Vector3(.30f, -.04f, .67f),
+            new Vector3(.20f, .20f, .35f), new Vector3(-.12f, -.18f, .36f)
+        };
+        for (int p = 0; p < poses.Length; p++)
+        {
+            Vector3 v = poses[p];
+            right.position = head.position + v; left.position = head.position + new Vector3(-v.x, v.y, v.z);
+            right.rotation = Quaternion.Euler(20, 12, 0); left.rotation = Quaternion.Euler(20, -12, 0);
+            body.Tick(head, left, lv, right, rv, 1f / 72);
+            camera.transform.SetPositionAndRotation(head.position, head.rotation);
+            Save(camera, target, Path.Combine(folder, "ArmsPose-" + p + ".png"));
+            if (p == 1)
+            {
+                camera.transform.position = new Vector3(1.6f, 1.5f, 1.1f);
+                camera.transform.rotation = Quaternion.LookRotation(new Vector3(0, 1.3f, .2f) - camera.transform.position);
+                Save(camera, target, Path.Combine(folder, "ArmsSide.png"));
+            }
+        }
+        body.Dispose();
+        camera.targetTexture = null; target.Release(); Object.DestroyImmediate(target);
+        Debug.Log("[HandPreview] Articulated arm previews saved to " + folder);
+    }
+
     [MenuItem("StanleyQuest/Preview controller hands")]
     public static void Render()
     {
