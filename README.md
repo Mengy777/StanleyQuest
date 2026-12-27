@@ -64,4 +64,6 @@ python Tools/export_menu_font.py --data "GAME_DATA" --output "Assets/ThirdPartyG
 
 Telegram — [@BudanovPrime](https://t.me/BudanovPrime).
 
+Соавтор — [@MaxMEF](https://github.com/MaxMEF).
+
 Предложения и сообщения об ошибках можно оставлять в разделе Issues.
