@@ -17,6 +17,9 @@ namespace OfficeQuest
         private VrHud hud;
         private VrMainMenu menu;
         private NarrativeDirector narrative;
+        private VrOpening opening;
+        private OfficePortals portals;
+        private bool openingNotified;
         private GameObject importedMap;
         private VrPointer pointer, otherPointer;
         private readonly ControllerAim controllerAim = new ControllerAim();
@@ -160,10 +163,9 @@ namespace OfficeQuest
                 voice.spatialBlend = 0f;
                 voice.volume = .85f;
                 narrative = new NarrativeDirector(map != null ? map.transform : null, voice);
+                opening = new VrOpening();
+                portals = new OfficePortals(map != null ? map.transform : null, view);
                 menu.RestartRequested += RestartLevel;
-                if (map != null)
-                    foreach (var door in map.GetComponentsInChildren<ImportedHingedDoor>(true))
-                        if (door.name == "427door") door.Opened += narrative.OfficeDoorOpened;
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
                 mapRoot = map;
 #endif
@@ -327,7 +329,9 @@ namespace OfficeQuest
                 }
                 if (menu.IsOpen)
                 {
+                    portals?.ResetTracking();
                     narrative?.SetPaused(true);
+                    opening?.SetPaused(true);
                     hud.Hide();
                     view.backgroundColor = new Color(.015f, .025f, .04f);
                     leftHand.gameObject.SetActive(false);
@@ -346,7 +350,27 @@ namespace OfficeQuest
             }
 
             narrative?.SetPaused(false);
+            opening?.SetPaused(false);
+            if (opening != null)
+            {
+                if (!opening.Started) opening.Begin(head);
+                opening.Tick(Time.unscaledDeltaTime, interact);
+                if (!opening.Ready) return;
+            }
             narrative?.Begin();
+            if (opening != null && opening.Finished && !openingNotified)
+            {
+                narrative?.OpeningFinished(opening.Skipped);
+                openingNotified = true;
+            }
+            if (opening != null && !opening.Finished)
+            {
+                portals?.ResetTracking();
+                narrative?.Tick(head.position, Time.unscaledDeltaTime);
+                hud.SetSubtitle(menu == null || menu.Subtitles ? narrative?.Caption : "");
+                pointer.Hide(); otherPointer.Hide();
+                return;
+            }
             view.backgroundColor = new Color(.12f, .18f, .22f);
 
             Vector3 forward = Vector3.ProjectOnPlane(head.forward, Vector3.up).normalized;
@@ -356,6 +380,7 @@ namespace OfficeQuest
             Vector3 step = (forward * movement.y + rightDir * movement.x);
             if (step.magnitude > 1) step.Normalize();
             body.Move((step * (menu != null ? menu.WalkSpeed : 1.65f) + Vector3.down * 0.4f) * Time.deltaTime);
+            portals?.Traverse(rig, head, body, Time.unscaledDeltaTime);
             focused = null;
             if (Physics.Raycast(aimRay, out RaycastHit hit, 5f, ~0, QueryTriggerInteraction.Ignore))
             {
@@ -395,6 +420,9 @@ namespace OfficeQuest
 
         private void RestartLevel()
         {
+            opening?.Reset();
+            portals?.ResetTracking();
+            openingNotified = false;
             narrative?.Reset();
             if (importedMap != null)
                 foreach (var door in importedMap.GetComponentsInChildren<ImportedHingedDoor>(true))
@@ -419,11 +447,15 @@ namespace OfficeQuest
 #endif
             if (playerBody != null && head != null)
                 playerBody.Tick(head, leftHand, leftVisual, rightHand, rightVisual, Time.unscaledDeltaTime);
+            if (menu != null && !menu.IsOpen && opening != null && opening.Finished)
+                portals?.Render();
         }
 
         private void OnDestroy()
         {
             if (menu != null) menu.RestartRequested -= RestartLevel;
+            opening?.Dispose();
+            portals?.Dispose();
             playerBody?.Dispose();
         }
 

@@ -8,6 +8,7 @@ import json
 import re
 import struct
 import textwrap
+import wave
 from pathlib import Path
 
 import UnityPy
@@ -140,12 +141,25 @@ def main():
     parser.add_argument("--story", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--language", default="ru")
+    parser.add_argument("--extra", nargs="*", default=[], help="Additional narration IDs")
+    parser.add_argument("--audio", type=Path, help="Decoded local narration WAV directory")
     args = parser.parse_args()
     entries = json.loads(args.story.read_text(encoding="utf8"))["entries"]
     wanted = {entry["cue"].casefold() for entry in entries if entry.get("action", "start") == "start"}
     wanted.update(f"intro_{part}_{i:02d}" for part in (1, 2) for i in range(7))
+    wanted.update(key.casefold() for key in args.extra)
     terms = find_localization(args.data, args.language)
-    durations = find_voice_durations(args.data, wanted)
+    if args.audio:
+        durations = {}
+        for key in wanted:
+            path = args.audio / (key + ".wav")
+            if path.is_file():
+                with wave.open(str(path), "rb") as wav:
+                    durations[key] = wav.getnframes() / wav.getframerate()
+        if len(durations) != len(wanted):
+            raise ValueError("Decoded narration is incomplete")
+    else:
+        durations = find_voice_durations(args.data, wanted)
     lines = []
     for key in sorted(wanted):
         if key not in terms:

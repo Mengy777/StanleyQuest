@@ -69,17 +69,27 @@ public static class DesktopSmokeTest
             if (stage == 1)
             {
                 if (!director.ActiveCue.StartsWith("intro_1_")) return;
-                var door = Array.Find(UnityEngine.Object.FindObjectsByType<ImportedHingedDoor>(FindObjectsSortMode.None),
-                    d => d.name == "427door");
-                if (door == null) throw new Exception("Door 427 not found.");
-                door.GetComponent<OfficeAction>().InvokeAction();
-                if (!Field<bool>(door, "open") || !Field<bool>(director, "officeOpened"))
-                    throw new Exception("Door did not open or trigger narration.");
-                menu.Open(Camera.main.transform);
+                var opening = Field<VrOpening>(player, "opening");
+                if (opening == null || !opening.Ready || opening.Finished)
+                    throw new Exception("Opening movie did not prepare.");
+                opening.Skip();
                 SessionState.SetInt(Stage, 2);
                 return;
             }
             if (stage == 2)
+            {
+                if (!director.ActiveCue.StartsWith("intro_2_")) return;
+                var door = Array.Find(UnityEngine.Object.FindObjectsByType<ImportedHingedDoor>(FindObjectsSortMode.None),
+                    d => d.name == "427door");
+                if (door == null) throw new Exception("Door 427 not found.");
+                door.GetComponent<OfficeAction>().InvokeAction();
+                if (!Field<bool>(door, "open")) throw new Exception("Door did not open.");
+                CheckPortal(Field<OfficePortals>(player, "portals"));
+                menu.Open(Camera.main.transform);
+                SessionState.SetInt(Stage, 3);
+                return;
+            }
+            if (stage == 3)
             {
                 if (!menu.IsOpen || !Field<bool>(director, "paused"))
                     throw new Exception("Menu did not pause narration.");
@@ -87,14 +97,14 @@ public static class DesktopSmokeTest
                 var head = Camera.main.transform;
                 Click(menu, head, root.TransformPoint(new Vector3(-.98f, -.49f, 0)));
                 Click(menu, head, root.TransformPoint(new Vector3(-.91f, -.39f, 0)));
-                if (menu.IsOpen || Field<bool>(director, "officeOpened"))
+                if (menu.IsOpen || Field<bool>(director, "openingFinished"))
                     throw new Exception("Restart did not close the menu and reset narration.");
-                SessionState.SetInt(Stage, 3);
+                SessionState.SetInt(Stage, 4);
                 return;
             }
-            if (stage == 3 && director.ActiveCue.StartsWith("intro_1_"))
+            if (stage == 4 && director.ActiveCue.StartsWith("intro_1_"))
             {
-                Debug.Log("[DesktopSmokeTest] PASS: menu, opening, door 427, pause and restart.");
+                Debug.Log("[DesktopSmokeTest] PASS: menu, opening movie, skip, door 427, pause and restart.");
                 Finish(0);
             }
         }
@@ -109,6 +119,36 @@ public static class DesktopSmokeTest
     {
         menu.Tick(new Ray(head.position, point - head.position), true, out bool onPanel);
         if (!onPanel) throw new Exception("Synthetic menu ray missed.");
+    }
+
+    private static void CheckPortal(OfficePortals portals)
+    {
+        if (portals == null || !portals.Available || !portals.HasRightPair) throw new Exception("Portal pairs unavailable.");
+        var ends = Field<Transform[]>(portals, "ends");
+        var rig = new GameObject("Portal test rig");
+        var head = new GameObject("Portal test head").transform;
+        head.SetParent(rig.transform, false);
+        var body = rig.AddComponent<CharacterController>();
+        try
+        {
+            for (int i = 0; i < ends.Length; i++)
+            {
+                portals.ResetTracking();
+                rig.transform.position = ends[i].TransformPoint(new Vector3(0, .8f, .05f));
+                portals.Traverse(rig.transform, head, body, .02f);
+                var crossing = new Vector3(0, .8f, -.05f);
+                rig.transform.position = ends[i].TransformPoint(crossing);
+                portals.Traverse(rig.transform, head, body, .02f);
+                var expected = ends[i ^ 1].TransformPoint(Quaternion.Euler(0, 180, 0) * crossing);
+                if (Vector3.Distance(head.position, expected) > .05f)
+                    throw new Exception("Portal traversal produced the wrong position.");
+            }
+        }
+        finally
+        {
+            portals.ResetTracking();
+            UnityEngine.Object.Destroy(rig);
+        }
     }
 
     private static void Finish(int code)

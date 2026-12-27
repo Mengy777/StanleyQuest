@@ -251,6 +251,14 @@ public static class StanleyMapImporter
             obj.transform.localPosition = node.position;
             obj.transform.localRotation = node.rotation;
             obj.transform.localScale = node.scale;
+            // The original scene opens these two panels when the hall is entered.
+            if (!menu && node.colliders != null && node.colliders.Length > 0 && node.mesh >= 0 &&
+                (node.name == "theroomleftdoor" || node.name == "theroomrightdoor"))
+            {
+                Vector3 up = obj.transform.parent.InverseTransformDirection(Vector3.up);
+                float angle = node.name == "theroomleftdoor" ? -90f : 90f;
+                obj.transform.localRotation = Quaternion.AngleAxis(angle, up) * node.rotation;
+            }
             // Alternate story states are activated by the original game's logic.
             // The exported scene has no such logic, so keep them inactive initially.
             inactiveVariants[i] = node.name.StartsWith("zaxis_", StringComparison.OrdinalIgnoreCase)
@@ -287,7 +295,8 @@ public static class StanleyMapImporter
                     lightmapBindings.Add(new ImportedLightmaps.Binding
                     { renderer = renderer, index = node.lightmap, scaleOffset = node.lightmapST });
             }
-            foreach (var col in menu ? Array.Empty<ColliderSpec>() : node.colliders ?? Array.Empty<ColliderSpec>())
+            foreach (var col in menu || node.name == "theroomrightdoor (1)"
+                ? Array.Empty<ColliderSpec>() : node.colliders ?? Array.Empty<ColliderSpec>())
             {
                 switch (col.kind)
                 {
@@ -402,6 +411,7 @@ public static class StanleyMapImporter
     public static void ImportAndBuild()
     {
         Import();
+        NarrativeTest.Run();
         StanleyQuestBuild.BuildStanleyQuestAndroid();
     }
 }

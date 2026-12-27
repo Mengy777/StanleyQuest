@@ -76,8 +76,22 @@ public static class StanleyQuestBuild
         string previousIdentifier = PlayerSettings.GetApplicationIdentifier(NamedBuildTarget.Android);
         string previousProduct = PlayerSettings.productName;
         string previousIl2CppArgs = PlayerSettings.GetAdditionalIl2CppArgs();
+        bool previousCustomKeystore = PlayerSettings.Android.useCustomKeystore;
+        string previousKeystore = PlayerSettings.Android.keystoreName;
+        string previousKeystorePass = PlayerSettings.Android.keystorePass;
+        string previousAlias = PlayerSettings.Android.keyaliasName;
+        string previousAliasPass = PlayerSettings.Android.keyaliasPass;
         try
         {
+        string localKey = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Signing", "debug.keystore"));
+        if (File.Exists(localKey))
+        {
+            PlayerSettings.Android.useCustomKeystore = true;
+            PlayerSettings.Android.keystoreName = localKey;
+            PlayerSettings.Android.keystorePass = "android";
+            PlayerSettings.Android.keyaliasName = "androiddebugkey";
+            PlayerSettings.Android.keyaliasPass = "android";
+        }
         PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, identifier);
         PlayerSettings.productName = product;
         PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
@@ -107,6 +121,11 @@ public static class StanleyQuestBuild
         finally
         {
             PlayerSettings.SetAdditionalIl2CppArgs(previousIl2CppArgs ?? "");
+            PlayerSettings.Android.useCustomKeystore = previousCustomKeystore;
+            PlayerSettings.Android.keystoreName = previousKeystore;
+            PlayerSettings.Android.keystorePass = previousKeystorePass;
+            PlayerSettings.Android.keyaliasName = previousAlias;
+            PlayerSettings.Android.keyaliasPass = previousAliasPass;
             PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, previousIdentifier);
             PlayerSettings.productName = previousProduct;
             AssetDatabase.SaveAssets();

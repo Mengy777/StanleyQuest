@@ -39,14 +39,20 @@ namespace OfficeQuest
         private readonly Dictionary<string, Line> lines = new Dictionary<string, Line>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, AudioClip> clips = new Dictionary<string, AudioClip>(StringComparer.OrdinalIgnoreCase);
         private readonly AudioSource voice;
+        private readonly Transform map;
+        private Vector3 leftPassage, rightPassage;
+        private bool hasLeftPassage, hasRightPassage;
+        private int selectedPassage;
         private Line currentLine;
         private float remaining, elapsed;
-        private bool started, paused, officeOpened;
+        private bool started, paused, openingFinished;
         public string Caption { get; private set; } = "";
         public string ActiveCue { get; private set; } = "";
         public int VolumeCount => volumes.Count;
         public int TriggeredCount { get; private set; }
         public int DisabledCount => disabled.Count;
+        public int SelectedPassage => selectedPassage;
+        public bool HasBothPassages => hasLeftPassage && hasRightPassage;
 
         private static readonly string[] Intro = {
             "intro_1_00", "intro_1_01", "intro_1_02", "intro_1_03", "intro_1_04", "intro_1_05", "intro_1_06"
@@ -57,7 +63,24 @@ namespace OfficeQuest
 
         public NarrativeDirector(Transform map, AudioSource voiceSource)
         {
+            this.map = map;
             voice = voiceSource;
+            if (map != null)
+            {
+                foreach (var child in map.GetComponentsInChildren<Transform>(true))
+                {
+                    if (child.name == "env_soundscape : stanley.twodoors_hallway_left")
+                    {
+                        leftPassage = map.InverseTransformPoint(child.position);
+                        hasLeftPassage = true;
+                    }
+                    else if (child.name == "rightdoor1_EasyPortal")
+                    {
+                        rightPassage = map.InverseTransformPoint(child.position) + Vector3.up * .56f;
+                        hasRightPassage = true;
+                    }
+                }
+            }
             var localLines = Resources.Load<TextAsset>("Story/Map1Lines");
             if (localLines != null)
             {
@@ -95,13 +118,22 @@ namespace OfficeQuest
         {
             if (started) return;
             started = true;
+            remaining = 1.5f;
             foreach (string cue in Intro) Schedule(cue, 0, true);
         }
 
-        public void OfficeDoorOpened()
+        public void OpeningFinished(bool skipped)
         {
-            if (!started || officeOpened) return;
-            officeOpened = true;
+            if (!started || openingFinished) return;
+            openingFinished = true;
+            if (skipped)
+            {
+                queue.Clear();
+                remaining = elapsed = 0;
+                currentLine = null;
+                ActiveCue = Caption = "";
+                if (voice != null && Application.isPlaying) voice.Stop();
+            }
             foreach (string cue in OfficeExit) Schedule(cue, 0, true);
         }
 
@@ -118,6 +150,12 @@ namespace OfficeQuest
         {
             if (!started || paused) return;
             float dt = Mathf.Max(0, deltaTime);
+            if (map != null && selectedPassage == 0)
+            {
+                Vector3 local = map.InverseTransformPoint(playerPosition - Vector3.up * .65f);
+                if (hasLeftPassage && NearPassage(local, leftPassage)) selectedPassage = 1;
+                else if (hasRightPassage && NearPassage(local, rightPassage)) selectedPassage = 2;
+            }
             // Test the player's torso height in each original scene volume.
             foreach (var volume in volumes)
             {
@@ -169,6 +207,12 @@ namespace OfficeQuest
                 if (remaining > 0 && budget == 0) break;
             }
             UpdateCaption();
+        }
+
+        private static bool NearPassage(Vector3 point, Vector3 center)
+        {
+            float dx = point.x - center.x, dz = point.z - center.z;
+            return Mathf.Abs(point.y - center.y) < 1f && dx * dx + dz * dz < .72f * .72f;
         }
 
         private void KillCue(string cue)
@@ -223,7 +267,8 @@ namespace OfficeQuest
 
         public void Reset()
         {
-            started = false; paused = false; officeOpened = false; remaining = 0; elapsed = 0; currentLine = null;
+            started = false; paused = false; openingFinished = false; remaining = 0; elapsed = 0; currentLine = null;
+            selectedPassage = 0;
             Caption = ""; ActiveCue = ""; TriggeredCount = 0;
             queue.Clear(); pending.Clear(); scheduledOnce.Clear(); disabled.Clear();
             foreach (var volume in volumes) { volume.inside = false; volume.fired = false; }
