@@ -36,6 +36,7 @@ def main():
     parser.add_argument("--areas", nargs="+", type=int, default=[1, 2],
                         help="Map 1 area numbers to export, in traversal order")
     parser.add_argument("--menu-pc", action="store_true", help="Export the original PC menu office background")
+    parser.add_argument("--texture-size", type=int, default=2048, help="Maximum exported texture dimension")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     textures = args.output / "Textures"
@@ -160,7 +161,7 @@ def main():
                 image = reader.read().image
                 if image is None:
                     return ""
-                image.thumbnail((1024, 1024))
+                image.thumbnail((args.texture_size, args.texture_size))
                 name = "texture_%04d.png" % len(texture_ids)
                 image.save(textures / name)
                 texture_ids[key] = name

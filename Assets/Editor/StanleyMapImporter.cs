@@ -87,7 +87,7 @@ public static class StanleyMapImporter
             backdrop.SetActive(false);
         }
         var player = new GameObject("VR player").AddComponent<OfficeBootstrap>();
-        player.ConfigureImportedEnvironment(new Vector3(-17.36f, 0, -22.56f) * 2f, 0);
+        player.ConfigureImportedEnvironment(new Vector3(-17.36f, 0, -22.56f) * 2f, 90);
         if (!EditorSceneManager.SaveScene(scene, ScenePath))
             throw new Exception("Could not save local Map 1 scene.");
         AssetDatabase.SaveAssets();
@@ -103,6 +103,24 @@ public static class StanleyMapImporter
             throw new InvalidDataException("Map data is empty.");
 
         var lightmaps = new List<Texture2D>();
+        if (!menu)
+        {
+            foreach (string name in data.materials.Select(m => m.texture).Where(n => !string.IsNullOrEmpty(n)).Distinct())
+            {
+                var textureImporter = AssetImporter.GetAtPath(rootPath + "/Textures/" + name) as TextureImporter;
+                if (textureImporter == null) continue;
+                var android = textureImporter.GetPlatformTextureSettings("Android");
+                if (textureImporter.maxTextureSize == 2048 && textureImporter.anisoLevel >= 4 &&
+                    android.overridden && android.format == TextureImporterFormat.ASTC_6x6) continue;
+                textureImporter.maxTextureSize = 2048;
+                textureImporter.anisoLevel = 4;
+                android.overridden = true;
+                android.maxTextureSize = 2048;
+                android.format = TextureImporterFormat.ASTC_6x6;
+                textureImporter.SetPlatformTextureSettings(android);
+                textureImporter.SaveAndReimport();
+            }
+        }
         foreach (string name in data.lightmaps ?? Array.Empty<string>())
         {
             string path = rootPath + "/Lightmaps/" + name;
@@ -179,17 +197,26 @@ public static class StanleyMapImporter
         AssetDatabase.CreateAsset(meshes[0], bankPath);
         for (int i = 1; i < meshes.Length; i++) AssetDatabase.AddObjectToAsset(meshes[i], bankPath);
 
-        var shader = Shader.Find("Standard");
-        if (shader == null) throw new Exception("Built-in Standard shader is unavailable.");
+        var shader = menu ? Shader.Find("Standard") : Resources.Load<Shader>("MapSurface");
+        if (shader == null) throw new Exception("Map surface shader is unavailable.");
+        var invisibleShader = Resources.Load<Shader>("MapInvisible");
+        if (invisibleShader == null) throw new Exception("Invisible surface shader is unavailable.");
+        var invisible = new Material(invisibleShader) { name = "Invisible tool surface" };
+        AssetDatabase.AddObjectToAsset(invisible, bankPath);
         var materials = new Material[data.materials.Length];
         for (int i = 0; i < materials.Length; i++)
         {
             var spec = data.materials[i];
-            var material = new Material(shader) { name = "Map1 " + spec.name };
+            var surfaceShader = !menu && string.Equals(spec.name, "cursor_mat", StringComparison.OrdinalIgnoreCase)
+                ? Resources.Load<Shader>("MapCursor") : shader;
+            var material = new Material(surfaceShader) { name = "Map1 " + spec.name };
             material.color = spec.color;
-            material.SetFloat("_Glossiness", 0.15f);
+            if (material.HasProperty("_Glossiness")) material.SetFloat("_Glossiness", 0.15f);
+            if (!menu && material.HasProperty("_Emission"))
+                material.SetFloat("_Emission", spec.name.IndexOf("light_panel_mat", StringComparison.OrdinalIgnoreCase) >= 0 ? .35f
+                    : spec.name.IndexOf("computerscreens", StringComparison.OrdinalIgnoreCase) >= 0 ? .3f : 0f);
             material.enableInstancing = true;
-            ConfigureRenderMode(material, spec.mode, spec.cutoff);
+            if (material.HasProperty("_Mode")) ConfigureRenderMode(material, spec.mode, spec.cutoff);
             if (!string.IsNullOrEmpty(spec.texture))
             {
                 var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(rootPath + "/Textures/" + spec.texture);
@@ -233,19 +260,15 @@ public static class StanleyMapImporter
                 obj.SetActive(false);
                 continue;
             }
-            if (!menu && !string.IsNullOrEmpty(node.storyCue) && node.cueSize.sqrMagnitude > 0)
+            // Loose paper on the floor belongs to alternate clutter states. Keep desk papers.
+            if (!menu && node.mesh >= 0 && IsLoosePaper(node.name) &&
+                Mathf.Abs(obj.transform.position.y) <= .12f)
             {
-                var trigger = obj.AddComponent<BoxCollider>();
-                trigger.center = node.cueCenter;
-                trigger.size = node.cueSize;
-                trigger.isTrigger = true;
-                var body = obj.AddComponent<Rigidbody>();
-                body.isKinematic = true;
-                body.useGravity = false;
-                obj.AddComponent<MapStoryCue>().Configure(node.storyCue);
+                obj.SetActive(false);
+                continue;
             }
             bool toolSurface = node.materials != null && node.materials.Length > 0 && node.materials.All(index =>
-                index >= 0 && index < data.materials.Length && IsInvisibleToolMaterial(data.materials[index].name));
+                index >= 0 && index < data.materials.Length && IsHiddenSurfaceMaterial(data.materials[index].name));
             if (node.mesh >= 0 && !toolSurface)
             {
                 obj.AddComponent<MeshFilter>().sharedMesh = meshes[node.mesh];
@@ -254,7 +277,8 @@ public static class StanleyMapImporter
                 for (int n = 0; n < assigned.Length; n++)
                 {
                     int index = node.materials != null && n < node.materials.Length ? node.materials[n] : -1;
-                    assigned[n] = index >= 0 && index < materials.Length ? materials[index] : fallback;
+                    assigned[n] = index >= 0 && index < materials.Length
+                        ? (IsHiddenSurfaceMaterial(data.materials[index].name) ? invisible : materials[index]) : fallback;
                 }
                 renderer.sharedMaterials = assigned;
                 renderer.shadowCastingMode = ShadowCastingMode.Off;
@@ -324,16 +348,20 @@ public static class StanleyMapImporter
         fill.shadows = LightShadows.None;
         fill.cullingMask = ~(1 << MenuBackdrop.Layer);
         }
-        root.AddComponent<ImportedLightmaps>().Configure(lightmaps.ToArray(), lightmapBindings.ToArray(), menu);
+        root.AddComponent<ImportedLightmaps>().Configure(lightmaps.ToArray(), lightmapBindings.ToArray(), menu, !menu);
         return root;
     }
 
-    private static bool IsInvisibleToolMaterial(string name)
+    private static bool IsHiddenSurfaceMaterial(string name)
     {
-        return string.Equals(name, "toolstrigger", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(name, "toolsplayerclip", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(name, "toolsblocklight", StringComparison.OrdinalIgnoreCase);
+        return name.StartsWith("tools", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(name, "probegrad_white", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(name, "buttonhevscr_mat", StringComparison.OrdinalIgnoreCase);
     }
+
+    private static bool IsLoosePaper(string name) => name.StartsWith("prop_", StringComparison.OrdinalIgnoreCase)
+        && (name.IndexOf(" : papers_", StringComparison.OrdinalIgnoreCase) >= 0
+            || name.IndexOf(" : paper_single", StringComparison.OrdinalIgnoreCase) >= 0);
 
     private static void ConfigureRenderMode(Material material, int mode, float cutoff)
     {
@@ -373,6 +401,6 @@ public static class StanleyMapImporter
     public static void ImportAndBuild()
     {
         Import();
-        StanleyQuestBuild.BuildMap1Android();
+        StanleyQuestBuild.BuildStanleyQuestAndroid();
     }
 }

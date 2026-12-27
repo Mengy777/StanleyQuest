@@ -17,13 +17,15 @@ namespace OfficeQuest
         [SerializeField] private Texture2D[] textures;
         [SerializeField] private Binding[] bindings;
         [SerializeField] private bool append;
+        [SerializeField] private bool manualSampling;
         private bool installed;
 
-        public void Configure(Texture2D[] maps, Binding[] renderers, bool appendToScene = false)
+        public void Configure(Texture2D[] maps, Binding[] renderers, bool appendToScene = false, bool manual = false)
         {
             textures = maps;
             bindings = renderers;
             append = appendToScene;
+            manualSampling = manual;
             Apply();
         }
 
@@ -32,6 +34,22 @@ namespace OfficeQuest
         private void Apply()
         {
             if (installed || textures == null || textures.Length == 0 || bindings == null) return;
+            if (manualSampling)
+            {
+                var block = new MaterialPropertyBlock();
+                foreach (Binding binding in bindings)
+                {
+                    if (binding.renderer == null || binding.index < 0 || binding.index >= textures.Length) continue;
+                    binding.renderer.GetPropertyBlock(block);
+                    block.SetTexture("_BakedMap", textures[binding.index]);
+                    block.SetVector("_BakedST", binding.scaleOffset);
+                    block.SetFloat("_BakedStrength", 1f);
+                    binding.renderer.SetPropertyBlock(block);
+                    block.Clear();
+                }
+                installed = true;
+                return;
+            }
             var existing = append ? LightmapSettings.lightmaps : Array.Empty<LightmapData>();
             int offset = existing.Length;
             var maps = new LightmapData[offset + textures.Length];

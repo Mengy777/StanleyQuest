@@ -32,6 +32,10 @@ namespace OfficeQuest
         [SerializeField] private float spawnYaw;
         private bool alignedToSpawn;
         private int choice;
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+        private bool selfTesting;
+        private GameObject mapRoot;
+#endif
         private const float EyeHeight = 1.65f;
 
         public void ConfigureImportedEnvironment(Vector3 position, float yawDegrees)
@@ -150,7 +154,11 @@ namespace OfficeQuest
             if (importedEnvironment)
             {
                 menu = gameObject.AddComponent<VrMainMenu>();
-                menu.Initialize();
+                var map = GameObject.Find("Map 1 local geometry");
+                menu.Initialize(map);
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+                mapRoot = map;
+#endif
             }
             audioSource = gameObject.AddComponent<AudioSource>();
             audioSource.playOnAwake = false;
@@ -170,10 +178,24 @@ namespace OfficeQuest
             foreach (var subsystem in inputSubsystems)
                 if (subsystem.running && subsystem.TrySetTrackingOriginMode(TrackingOriginModeFlags.Floor))
                     floorOrigin = true;
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+            if (menu != null && StanleySelfTest.Requested())
+            {
+                selfTesting = true;
+                StartCoroutine(StanleySelfTest.Run(view, head, menu, mapRoot, () =>
+                {
+                    menuStarted = true;
+                    selfTesting = false;
+                }));
+            }
+#endif
         }
 
         private void Update()
         {
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+            if (selfTesting) return;
+#endif
             var hmd = InputDevices.GetDeviceAtXRNode(XRNode.Head);
             bool xr = XRSettings.isDeviceActive && hmd.isValid;
             Vector2 movement = Vector2.zero;
@@ -211,7 +233,7 @@ namespace OfficeQuest
                 if (Mathf.Abs(turn.x) < 0.3f) turnCooldown = 0;
                 if ((menu == null || !menu.IsOpen) && Mathf.Abs(turn.x) > 0.7f && turnCooldown <= 0)
                 {
-                    TurnAroundHead(Mathf.Sign(turn.x) * 30f);
+                    TurnAroundHead(Mathf.Sign(turn.x) * (menu != null ? menu.TurnAngle : 30f));
                     turnCooldown = 0.35f;
                 }
                 left.TryGetFeatureValue(CommonUsages.triggerButton, out bool lt);
@@ -269,6 +291,9 @@ namespace OfficeQuest
                 if (menu.IsOpen)
                 {
                     hud.Hide();
+                    view.backgroundColor = new Color(.015f, .025f, .04f);
+                    leftHand.gameObject.SetActive(false);
+                    rightHand.gameObject.SetActive(false);
                     Ray menuRay = new Ray(aim.position, aim.forward);
                     if (!xr && Mouse.current != null)
                         menuRay = view.ScreenPointToRay(Mouse.current.position.ReadValue());
@@ -280,6 +305,8 @@ namespace OfficeQuest
                     return;
                 }
             }
+
+            view.backgroundColor = new Color(.12f, .18f, .22f);
 
             Vector3 forward = Vector3.ProjectOnPlane(head.forward, Vector3.up).normalized;
             if (forward.sqrMagnitude < 0.01f) forward = rig.forward;
@@ -299,8 +326,6 @@ namespace OfficeQuest
             pointer.enabled = xr || Cursor.lockState == CursorLockMode.Locked;
             pointer.SetPosition(0, origin);
             pointer.SetPosition(1, end);
-            hud.SetHint(focused != null ? (xr ? "Триггер  ·  " : "E  ·  ") +
-                (importedEnvironment ? "Открыть / закрыть дверь" : focused.Prompt) : "");
             if (interact && focused != null)
             {
                 audioSource.PlayOneShot(clickSound, 0.3f);

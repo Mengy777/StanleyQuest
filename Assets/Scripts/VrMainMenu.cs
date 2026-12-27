@@ -20,14 +20,16 @@ namespace OfficeQuest
         private Button hovered;
         private Page page;
         private MenuBackdrop backdrop;
+        private GameObject environment;
         private Material backgroundMaterial;
         public bool IsOpen { get; private set; }
         public bool Subtitles { get; private set; } = true;
         public float TurnAngle { get; private set; } = 30f;
         public float WalkSpeed { get; private set; } = 1.65f;
 
-        public void Initialize()
+        public void Initialize(GameObject map)
         {
+            environment = map;
             root = new GameObject("StanleyQuest menu").transform;
             DontDestroyOnLoad(root.gameObject);
             root.gameObject.SetActive(false);
@@ -40,8 +42,10 @@ namespace OfficeQuest
             if (forward.sqrMagnitude < .1f) forward = Vector3.forward;
             root.position = head.position + forward * 2.7f;
             root.rotation = Quaternion.LookRotation(forward, Vector3.up);
+            root.localScale = Vector3.one * 1.4f;
             IsOpen = true;
             page = Page.Main;
+            if (environment != null) environment.SetActive(false);
             if (backdrop != null) backdrop.Show();
             root.gameObject.SetActive(true);
             Draw();
@@ -54,6 +58,7 @@ namespace OfficeQuest
             hovered = null;
             root.gameObject.SetActive(false);
             if (backdrop != null) backdrop.Hide();
+            if (environment != null) environment.SetActive(true);
         }
 
         private void OnDestroy()

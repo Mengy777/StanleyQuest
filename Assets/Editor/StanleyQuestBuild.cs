@@ -60,19 +60,12 @@ public static class StanleyQuestBuild
         Debug.Log("[StanleyQuestBuild] Test scene ready.");
     }
 
-    [MenuItem("StanleyQuest/Build Android test APK")]
-    public static void BuildAndroid()
-    {
-        PrepareScene();
-        BuildScene(ScenePath, "com.stanleyquest.prototype", "StanleyQuest", "StanleyQuest-Prototype.apk");
-    }
-
-    [MenuItem("StanleyQuest/Build local Map 1 Android APK")]
-    public static void BuildMap1Android()
+    [MenuItem("StanleyQuest/Build StanleyQuest Android APK")]
+    public static void BuildStanleyQuestAndroid()
     {
         if (AssetDatabase.LoadAssetAtPath<SceneAsset>(StanleyMapImporter.ScenePath) == null)
             throw new FileNotFoundException("Import local Map 1 first.");
-        BuildScene(StanleyMapImporter.ScenePath, "com.stanleyquest.map1dev", "StanleyQuest Map 1 Dev", "StanleyQuest-Map1-Dev.apk");
+        BuildScene(StanleyMapImporter.ScenePath, "com.stanleyquest.prototype", "StanleyQuest", "StanleyQuest.apk");
     }
 
     private static void BuildScene(string scenePath, string identifier, string product, string filename)
