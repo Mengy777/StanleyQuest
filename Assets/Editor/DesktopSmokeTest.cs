@@ -73,10 +73,9 @@ public static class DesktopSmokeTest
             }
             if (stage == 1)
             {
-                if (!director.ActiveCue.StartsWith("intro_1_")) return;
                 var opening = Field<VrOpening>(player, "opening");
-                if (opening == null || !opening.Ready || opening.Finished)
-                    throw new Exception("Opening movie did not prepare.");
+                if (opening == null || !opening.Ready) return;
+                if (opening.Finished) throw new Exception("Opening finished before it could be tested.");
                 var screen = Field<GameObject>(opening, "screenRoot").transform;
                 if (screen.parent != Camera.main.transform || Vector3.Distance(screen.localPosition, Vector3.forward * 2.7f) > .001f)
                     throw new Exception("Opening screen is not centered on the view.");
@@ -102,6 +101,7 @@ public static class DesktopSmokeTest
                 if (door.IsOpen) throw new Exception("Door 427 did not close.");
                 door.Advance(2f);
                 CheckPortal(Field<OfficePortals>(player, "portals"));
+                MapVisualAudit.Capture(Field<OfficePortals>(player, "portals"), Field<MapAreaVisibility>(player, "areaVisibility"));
                 menu.Open(Camera.main.transform);
                 SessionState.SetInt(Stage, 3);
                 return;

@@ -151,6 +151,7 @@ public static class StanleyMapImporter
         if (AssetDatabase.LoadAssetAtPath<Mesh>(bankPath) != null)
             AssetDatabase.DeleteAsset(bankPath);
         var meshes = new Mesh[data.meshes.Length];
+        int removedTriangles = 0;
         using (var stream = File.OpenRead(rootPath + "/meshes.bytes"))
         using (var reader = new BinaryReader(stream))
         {
@@ -191,6 +192,7 @@ public static class StanleyMapImporter
                     int count = checked((int)reader.ReadUInt32());
                     var indices = new int[count];
                     for (int n = 0; n < count; n++) indices[n] = checked((int)reader.ReadUInt32());
+                    if (!menu) indices = CleanTriangles(vertices, indices, ref removedTriangles);
                     mesh.SetTriangles(indices, sub, false);
                 }
                 if (!spec.normals) mesh.RecalculateNormals();
@@ -198,6 +200,7 @@ public static class StanleyMapImporter
                 meshes[i] = mesh;
             }
         }
+        if (!menu) Debug.Log("[StanleyMapImporter] Removed degenerate triangles: " + removedTriangles);
         AssetDatabase.CreateAsset(meshes[0], bankPath);
         for (int i = 1; i < meshes.Length; i++) AssetDatabase.AddObjectToAsset(meshes[i], bankPath);
 
@@ -393,6 +396,26 @@ public static class StanleyMapImporter
             || name.StartsWith("dev_measure", StringComparison.OrdinalIgnoreCase)
             || string.Equals(name, "probegrad_white", StringComparison.OrdinalIgnoreCase)
             || string.Equals(name, "buttonhevscr_mat", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // Source meshes contain collapsed faces along some floor and wall seams.
+    // Keep the vertices and UVs intact so lightmap coordinates remain valid.
+    private static int[] CleanTriangles(Vector3[] vertices, int[] indices, ref int removed)
+    {
+        var result = new List<int>(indices.Length);
+        for (int i = 0; i + 2 < indices.Length; i += 3)
+        {
+            int a = indices[i], b = indices[i + 1], c = indices[i + 2];
+            Vector3 ab = vertices[b] - vertices[a], ac = vertices[c] - vertices[a];
+            float edge = Mathf.Max(ab.sqrMagnitude, Mathf.Max(ac.sqrMagnitude, (vertices[c] - vertices[b]).sqrMagnitude));
+            if (edge <= 1e-12f || Vector3.Cross(ab, ac).sqrMagnitude <= edge * edge * 1e-8f)
+            {
+                removed++;
+                continue;
+            }
+            result.Add(a); result.Add(b); result.Add(c);
+        }
+        return result.Count == indices.Length ? indices : result.ToArray();
     }
 
     private static bool IsLoosePaper(string name) => name.StartsWith("prop_", StringComparison.OrdinalIgnoreCase)
