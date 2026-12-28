@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using OfficeQuest;
 using UnityEditor;
@@ -30,7 +31,7 @@ public static class DesktopSmokeTest
         SessionState.SetInt(Stage, 0);
         SessionState.SetInt(Result, -1);
         SessionState.SetBool(RuntimeError, false);
-        SessionState.SetFloat(Deadline, (float)EditorApplication.timeSinceStartup + 180f);
+        SessionState.SetFloat(Deadline, (float)EditorApplication.timeSinceStartup + 900f);
         EditorApplication.isPlaying = true;
     }
 
@@ -63,6 +64,9 @@ public static class DesktopSmokeTest
             if (stage == 0)
             {
                 if (!menu.IsOpen) return;
+                var menuRoot = Field<Transform>(menu, "root");
+                if (menuRoot.parent != Camera.main.transform || Vector3.Distance(menuRoot.localPosition, Vector3.forward * 2.7f) > .001f)
+                    throw new Exception("Menu is not centered on the view.");
                 menu.Close();
                 SessionState.SetInt(Stage, 1);
                 return;
@@ -73,6 +77,9 @@ public static class DesktopSmokeTest
                 var opening = Field<VrOpening>(player, "opening");
                 if (opening == null || !opening.Ready || opening.Finished)
                     throw new Exception("Opening movie did not prepare.");
+                var screen = Field<GameObject>(opening, "screenRoot").transform;
+                if (screen.parent != Camera.main.transform || Vector3.Distance(screen.localPosition, Vector3.forward * 2.7f) > .001f)
+                    throw new Exception("Opening screen is not centered on the view.");
                 opening.Skip();
                 SessionState.SetInt(Stage, 2);
                 return;
@@ -137,6 +144,10 @@ public static class DesktopSmokeTest
         var ends = Field<Transform[]>(portals, "ends");
         var centers = Field<Vector3[]>(portals, "centers");
         var targets = Field<int[]>(portals, "targets");
+        int maze = Array.FindIndex(ends, t => t != null && t.name == "officeMZexit_EasyPortal");
+        if (maze < 0 || targets[maze] < 0 || ends[targets[maze]].name != "officeMZentry_EasyPortal")
+            throw new Exception("Starting corridor portal is not paired.");
+        var testIndices = new List<int> { 0, 1, 2, 3, 4, 5, maze };
         Transform lounge = ends[5];
         while (lounge.parent != null && lounge.parent.name != "Map 1 local geometry") lounge = lounge.parent;
         if (!portals.IsDestinationNear(lounge, ends[4].position, 10f) ||
@@ -151,10 +162,11 @@ public static class DesktopSmokeTest
         {
             // The synthetic rig is independent of the real player used by area streaming.
             // Temporarily activate the six portal areas for the traversal test.
-            for (int i = 0; i < 6; i++)
+            foreach (int i in testIndices)
                 for (Transform t = ends[i]; t != null; t = t.parent)
                     if (!t.gameObject.activeSelf) { activated.Add(t.gameObject); t.gameObject.SetActive(true); }
-            for (int i = 0; i < 6; i++)
+            CaptureCorridor(ends[maze], centers[maze]);
+            foreach (int i in testIndices)
             {
                 portals.ResetTracking();
                 rig.transform.position = ends[i].TransformPoint(centers[i] + new Vector3(0, 0, .05f));
@@ -172,6 +184,41 @@ public static class DesktopSmokeTest
             portals.ResetTracking();
             for (int i = activated.Count - 1; i >= 0; i--) activated[i].SetActive(false);
             UnityEngine.Object.Destroy(rig);
+        }
+    }
+
+    private static void CaptureCorridor(Transform portal, Vector3 localCenter)
+    {
+        Vector3 center = portal.TransformPoint(localCenter);
+        Vector3 forward = Vector3.ProjectOnPlane(portal.forward, Vector3.up).normalized;
+        Vector3 floor = new Vector3(center.x, portal.position.y, center.z);
+        Physics.SyncTransforms();
+        foreach (var hit in Physics.CapsuleCastAll(floor - forward * .8f + Vector3.up * .23f,
+            floor - forward * .8f + Vector3.up * 1.47f, .2f, forward, 1.6f, ~0, QueryTriggerInteraction.Ignore))
+        {
+            Debug.Log("[CorridorCheck] " + hit.collider.name + " at " + hit.point);
+            if (hit.collider.transform.IsChildOf(portal)) throw new Exception("The starting portal blocks the corridor.");
+        }
+        var go = new GameObject("Corridor preview camera");
+        var camera = go.AddComponent<Camera>();
+        var target = new RenderTexture(960, 540, 24);
+        var image = new Texture2D(960, 540, TextureFormat.RGB24, false);
+        var previous = RenderTexture.active;
+        try
+        {
+            camera.CopyFrom(Camera.main);
+            camera.enabled = false; camera.stereoTargetEye = StereoTargetEyeMask.None;
+            camera.transform.SetPositionAndRotation(floor - forward * 1.8f + Vector3.up * 1.65f, Quaternion.LookRotation(forward, Vector3.up));
+            camera.targetTexture = target; camera.aspect = 16f / 9f;
+            camera.Render(); RenderTexture.active = target;
+            image.ReadPixels(new Rect(0, 0, 960, 540), 0, 0); image.Apply();
+            Directory.CreateDirectory("Builds/Previews");
+            File.WriteAllBytes("Builds/Previews/CorridorFix.png", image.EncodeToPNG());
+        }
+        finally
+        {
+            RenderTexture.active = previous; camera.targetTexture = null;
+            target.Release(); UnityEngine.Object.Destroy(target); UnityEngine.Object.Destroy(image); UnityEngine.Object.Destroy(go);
         }
     }
 

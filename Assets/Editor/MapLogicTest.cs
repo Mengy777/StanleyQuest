@@ -20,6 +20,12 @@ public static class MapLogicTest
             var data = MapLogicData.Load();
             Check(data?.entities != null && data.entities.Length >= 560, "Map logic is missing.");
             var byNode = data.entities.ToDictionary(e => e.node);
+            var mazeExit = data.entities.First(e => e.kind == "portal" && e.name == "officeMZexit_EasyPortal");
+            Check(byNode.TryGetValue(mazeExit.target, out var mazeEntry) && mazeEntry.name == "officeMZentry_EasyPortal",
+                "The starting corridor portal has no Memory Zone destination.");
+            foreach (var portal in data.entities.Where(e => e.kind == "portal" &&
+                (e.name == "officeMZexit_EasyPortal" || e.name == "officeMZentry_EasyPortal")))
+                Check(MapLogicData.Resolve(root, portal.path).gameObject.activeInHierarchy, "Starting portal was hidden: " + portal.name);
             foreach (var e in data.entities)
             {
                 var t = MapLogicData.Resolve(root, e.path);

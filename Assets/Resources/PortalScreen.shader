@@ -4,7 +4,7 @@ Shader "StanleyQuest/PortalScreen"
     SubShader
     {
         Tags { "RenderType"="Opaque" }
-        Cull Off
+        Cull Back
         Pass
         {
             CGPROGRAM

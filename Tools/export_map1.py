@@ -35,6 +35,8 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--areas", nargs="+", type=int, default=[1, 2],
                         help="Map 1 area numbers to export, in traversal order")
+    parser.add_argument("--root-names", nargs="*", default=[],
+                        help="Additional exact root names, for areas sharing a number")
     parser.add_argument("--menu-pc", action="store_true", help="Export the original PC menu office background")
     parser.add_argument("--texture-size", type=int, default=2048, help="Maximum exported texture dimension")
     args = parser.parse_args()
@@ -322,6 +324,12 @@ def main():
                 raise RuntimeError("Requested Map 1 areas were missing or duplicated")
             for area in args.areas:
                 visit(roots[area], -1)
+            for name in args.root_names:
+                candidates = [tid for tid, t in transforms.items() if not t.m_Father.m_PathID
+                              and objects[t.m_GameObject.m_PathID].m_Name == name]
+                if len(candidates) != 1 or candidates[0] in roots.values():
+                    raise ValueError(f"Missing, ambiguous or duplicate root: {name}")
+                visit(candidates[0], -1)
 
     result = dict(nodes=nodes, meshes=meshes, materials=materials, lightmaps=lightmaps)
     (args.output / "map.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")

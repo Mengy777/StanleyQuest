@@ -47,10 +47,9 @@ namespace OfficeQuest
 
         public void Open(Transform head)
         {
-            Vector3 forward = Vector3.ProjectOnPlane(head.forward, Vector3.up).normalized;
-            if (forward.sqrMagnitude < .1f) forward = Vector3.forward;
-            root.position = head.position + forward * 2.7f;
-            root.rotation = Quaternion.LookRotation(forward, Vector3.up);
+            root.SetParent(head, false);
+            root.localPosition = Vector3.forward * 2.7f;
+            root.localRotation = Quaternion.identity;
             root.localScale = Vector3.one * 1.4f;
             IsOpen = true;
             page = Page.Main;
@@ -66,6 +65,7 @@ namespace OfficeQuest
             IsOpen = false;
             hovered = null;
             root.gameObject.SetActive(false);
+            root.SetParent(null, true);
             if (backdrop != null) backdrop.Hide();
             if (environment != null) environment.SetActive(true);
         }

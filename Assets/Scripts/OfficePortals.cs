@@ -83,6 +83,8 @@ namespace OfficeQuest
                 surfaces[i] = quad; quad.name = "Portal view"; quad.layer = PortalLayer;
                 quad.transform.SetParent(ends[i], false);
                 quad.transform.localPosition = centers[i];
+                // Unity's quad faces -Z. The portal is visible from its +Z side only.
+                quad.transform.localRotation = Flip;
                 quad.transform.localScale = new Vector3(sizes[i].x, sizes[i].y, 1);
                 UnityEngine.Object.Destroy(quad.GetComponent<Collider>());
                 screens[i] = quad.GetComponent<Renderer>();

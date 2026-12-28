@@ -56,11 +56,9 @@ namespace OfficeQuest
         private void CenterScreen()
         {
             if (viewer == null || screenRoot == null) return;
-            Vector3 forward = viewer.forward.normalized;
-            if (forward.sqrMagnitude < .1f) forward = Vector3.forward;
-            Vector3 up = Mathf.Abs(Vector3.Dot(forward, Vector3.up)) > .98f ? viewer.up : Vector3.up;
-            screenRoot.transform.SetPositionAndRotation(viewer.position + forward * 2.7f,
-                Quaternion.LookRotation(forward, up));
+            screenRoot.transform.SetParent(viewer, false);
+            screenRoot.transform.localPosition = Vector3.forward * 2.7f;
+            screenRoot.transform.localRotation = Quaternion.identity;
         }
 
         private void MakeQuad(string name, Vector3 position, float width, float height, Material material)
