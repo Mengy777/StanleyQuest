@@ -20,12 +20,16 @@ def main():
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--bundle", type=Path, help="Local StreamingAssets/voice.default bundle")
     parser.add_argument("--story", type=Path, required=True)
+    parser.add_argument("--logic", type=Path, help="Include linked Map 1 scenes")
     parser.add_argument("--decoder", type=Path, required=True)
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     wanted = {e["cue"].casefold() for e in json.loads(args.story.read_text(encoding="utf8"))["entries"]
               if e.get("action", "start") == "start"}
+    if args.logic:
+        from map_logic_cues import linked_cues
+        wanted.update(linked_cues(args.logic))
     wanted.update(f"intro_{part}_{i:02d}" for part in (1, 2) for i in range(7))
     wanted.add("two_doors_right_00")
     if any(not re.fullmatch(r"[a-z0-9_]+", name) for name in wanted):

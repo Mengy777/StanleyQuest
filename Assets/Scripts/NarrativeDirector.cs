@@ -33,7 +33,12 @@ namespace OfficeQuest
         private sealed class Pending { public string cue; public float delay; public bool kill; }
         private readonly List<Volume> volumes = new List<Volume>();
         private readonly List<Pending> pending = new List<Pending>();
-        private readonly Queue<string> queue = new Queue<string>();
+        private sealed class QueuedLine { public string cue; public int owner = -1; }
+        private readonly Queue<QueuedLine> queue = new Queue<QueuedLine>();
+        private readonly Dictionary<int, int> sceneCounts = new Dictionary<int, int>();
+        private int currentOwner = -1;
+        public bool ExternalLogic { get; set; }
+        public event Action<int> SceneFinished;
         private readonly HashSet<string> scheduledOnce = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> disabled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, Line> lines = new Dictionary<string, Line>(StringComparer.OrdinalIgnoreCase);
@@ -129,6 +134,7 @@ namespace OfficeQuest
             if (skipped)
             {
                 queue.Clear();
+                sceneCounts.Clear(); currentOwner = -1;
                 pending.Clear();
                 suppressCurrentVolumes = true;
                 remaining = elapsed = 0;
@@ -168,7 +174,7 @@ namespace OfficeQuest
             // Test the player's torso height in each original scene volume.
             foreach (var volume in volumes)
             {
-                if (!openingFinished) break;
+                if (!openingFinished || ExternalLogic) break;
                 if (!volume.transform.gameObject.activeInHierarchy)
                 {
                     volume.inside = false;
@@ -205,7 +211,7 @@ namespace OfficeQuest
                 var due = pending[i];
                 pending.RemoveAt(i);
                 if (due.kill) KillCue(due.cue);
-                else if (!disabled.Contains(due.cue)) queue.Enqueue(due.cue);
+                else if (!disabled.Contains(due.cue)) queue.Enqueue(new QueuedLine { cue = due.cue });
             }
             float budget = dt;
             for (int guard = 0; guard < 64; guard++)
@@ -218,13 +224,26 @@ namespace OfficeQuest
                 }
                 budget -= remaining;
                 remaining = 0;
+                if (currentOwner >= 0)
+                {
+                    int owner = currentOwner;
+                    currentOwner = -1;
+                    if (sceneCounts.TryGetValue(owner, out int count) && --count <= 0)
+                    {
+                        sceneCounts.Remove(owner);
+                        SceneFinished?.Invoke(owner);
+                    }
+                    else if (sceneCounts.ContainsKey(owner)) sceneCounts[owner] = count;
+                }
                 if (queue.Count == 0)
                 {
                     ActiveCue = ""; Caption = ""; currentLine = null;
                     if (voice != null && Application.isPlaying && voice.isPlaying) voice.Stop();
                     return;
                 }
-                StartLine(queue.Dequeue());
+                var next = queue.Dequeue();
+                currentOwner = next.owner;
+                StartLine(next.cue);
                 if (remaining > 0 && budget == 0) break;
             }
             UpdateCaption();
@@ -243,8 +262,8 @@ namespace OfficeQuest
             int count = queue.Count;
             for (int i = 0; i < count; i++)
             {
-                string item = queue.Dequeue();
-                if (!string.Equals(item, cue, StringComparison.OrdinalIgnoreCase)) queue.Enqueue(item);
+                var item = queue.Dequeue();
+                if (!string.Equals(item.cue, cue, StringComparison.OrdinalIgnoreCase)) queue.Enqueue(item);
             }
             if (!string.Equals(ActiveCue, cue, StringComparison.OrdinalIgnoreCase)) return;
             if (voice != null && Application.isPlaying) voice.Stop();
@@ -256,7 +275,33 @@ namespace OfficeQuest
             if (disabled.Contains(cue)) return;
             if (once && !scheduledOnce.Add(cue)) return;
             if (delay > 0) pending.Add(new Pending { cue = cue, delay = delay });
-            else queue.Enqueue(cue);
+            else queue.Enqueue(new QueuedLine { cue = cue });
+        }
+
+        public void PlayScene(int owner, string[] cues)
+        {
+            StopScene(owner);
+            if (cues == null || cues.Length == 0) { SceneFinished?.Invoke(owner); return; }
+            sceneCounts[owner] = cues.Length;
+            foreach (string cue in cues)
+                queue.Enqueue(new QueuedLine { cue = cue.ToLowerInvariant(), owner = owner });
+        }
+
+        public void StopScene(int owner)
+        {
+            sceneCounts.Remove(owner);
+            int count = queue.Count;
+            for (int i = 0; i < count; i++)
+            {
+                var item = queue.Dequeue();
+                if (item.owner != owner) queue.Enqueue(item);
+            }
+            if (currentOwner != owner) return;
+            currentOwner = -1;
+            remaining = elapsed = 0;
+            currentLine = null;
+            ActiveCue = Caption = "";
+            if (voice != null && Application.isPlaying) { voice.Stop(); voice.clip = null; }
         }
 
         private void StartLine(string cue)
@@ -293,6 +338,7 @@ namespace OfficeQuest
             selectedPassage = 0;
             Caption = ""; ActiveCue = ""; TriggeredCount = 0;
             queue.Clear(); pending.Clear(); scheduledOnce.Clear(); disabled.Clear();
+            sceneCounts.Clear(); currentOwner = -1;
             foreach (var volume in volumes) { volume.inside = false; volume.fired = false; }
             if (voice != null && Application.isPlaying) { voice.Stop(); voice.clip = null; }
         }

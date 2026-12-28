@@ -1,0 +1,364 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using UnityEngine;
+
+namespace OfficeQuest
+{
+    // Runs the exported Map 1 inputs and outputs. Unsupported entities are
+    // omitted by the exporter, so a link can never invoke arbitrary code.
+    public sealed class MapLogicRuntime : IDisposable
+    {
+        private sealed class State
+        {
+            public MapLogicData.Entity spec;
+            public Transform transform;
+            public Transform[] shapeTransforms;
+            public ImportedHingedDoor door;
+            public ImportedLinearMover mover;
+            public bool enabled, locked, inside, fired, killed;
+            public float value, resetAt;
+            public int shuffleIndex;
+            public readonly List<int> shuffle = new List<int>();
+        }
+        private sealed class Delivery
+        {
+            public State target;
+            public int input;
+            public float due;
+            public string parameter;
+            public float? value;
+        }
+
+        private readonly Dictionary<int, State> states = new Dictionary<int, State>();
+        private readonly List<Delivery> deliveries = new List<Delivery>();
+        private readonly HashSet<MapLogicData.Link> firedLinks = new HashSet<MapLogicData.Link>();
+        private readonly List<Action> unsubscribe = new List<Action>();
+        private readonly NarrativeDirector narrative;
+        private readonly OfficePortals portals;
+        private readonly System.Random random = new System.Random(427);
+        private float time;
+        private bool begun, suppressFirst, draining;
+        public int EntityCount => states.Count;
+        public int FiredTriggers { get; private set; }
+
+        public MapLogicRuntime(Transform root, MapLogicData data, NarrativeDirector narrative, OfficePortals portals)
+        {
+            this.narrative = narrative;
+            this.portals = portals;
+            if (root == null || data?.entities == null) return;
+            foreach (var spec in data.entities)
+            {
+                var transform = MapLogicData.Resolve(root, spec.path);
+                if (transform == null || transform.name != spec.name)
+                {
+                    Debug.LogWarning("[MapLogic] Missing " + spec.name);
+                    continue;
+                }
+                var state = new State { spec = spec, transform = transform,
+                    door = transform.GetComponent<ImportedHingedDoor>() };
+                if (spec.kind == "trigger")
+                    state.shapeTransforms = (spec.shapes ?? Array.Empty<MapLogicData.Shape>())
+                        .Select(shape => string.IsNullOrEmpty(shape.path) ? transform : MapLogicData.Resolve(transform, shape.path)).ToArray();
+                if (spec.kind == "linear")
+                {
+                    var mover = transform.gameObject.AddComponent<ImportedLinearMover>();
+                    mover.Configure(spec, root.lossyScale.x);
+                    state.mover = mover;
+                    int node = spec.node;
+                    Action<int> handler = output => Emit(node, output);
+                    mover.Output += handler;
+                    unsubscribe.Add(() => mover.Output -= handler);
+                }
+                states[spec.node] = state;
+                if (state.door != null)
+                {
+                    int node = spec.node;
+                    var door = state.door;
+                    Action<int> handler = output => Emit(node, output);
+                    door.Output += handler;
+                    unsubscribe.Add(() => door.Output -= handler);
+                }
+                if (spec.kind == "button")
+                {
+                    var action = transform.GetComponent<OfficeAction>();
+                    if (action != null)
+                    {
+                        int node = spec.node;
+                        action.Configure("Use button", () => Press(node));
+                    }
+                }
+            }
+            if (narrative != null) narrative.SceneFinished += OnSceneFinished;
+            Reset();
+        }
+
+        public void Reset()
+        {
+            begun = false; suppressFirst = false; time = 0; FiredTriggers = 0;
+            deliveries.Clear(); firedLinks.Clear();
+            foreach (var state in states.Values)
+            {
+                state.enabled = state.spec.enabled;
+                state.locked = state.spec.locked;
+                state.inside = state.fired = state.killed = false;
+                state.value = state.spec.value;
+                state.resetAt = -1;
+                state.shuffle.Clear(); state.shuffleIndex = 0;
+                state.door?.ResetDoor();
+                state.mover?.ResetMover();
+                if (state.spec.kind == "brush") SetBrush(state);
+                if (state.spec.kind == "portal") portals?.SetEnabled(state.spec.node, state.enabled);
+            }
+        }
+
+        public void Begin(bool skipped)
+        {
+            if (begun) return;
+            begun = true; suppressFirst = skipped;
+            foreach (var state in states.Values)
+                if (state.spec.kind == "relay" && state.spec.auto && state.enabled)
+                    Emit(state.spec.node, 4); // LogicRelay.Start uses OnSpawn.
+            Drain();
+        }
+
+        public void Tick(Vector3 headPosition, float dt)
+        {
+            if (!begun) return;
+            time += Mathf.Max(0, dt);
+            Vector3 point = headPosition - Vector3.up * .65f;
+            foreach (var state in states.Values)
+            {
+                if (state.spec.kind != "trigger") continue;
+                if (!state.enabled) { state.inside = false; continue; }
+                bool inside = false;
+                var shapes = state.spec.shapes ?? Array.Empty<MapLogicData.Shape>();
+                for (int i = 0; i < shapes.Length; i++)
+                {
+                    var shape = shapes[i];
+                    var shapeTransform = state.shapeTransforms[i];
+                    if (shapeTransform == null) continue;
+                    Vector3 local = shapeTransform.InverseTransformPoint(point);
+                    Vector3 d = local - shape.center, half = shape.size * .5f;
+                    if (Mathf.Abs(d.x) <= half.x && Mathf.Abs(d.y) <= half.y && Mathf.Abs(d.z) <= half.z)
+                    { inside = true; break; }
+                }
+                if (!suppressFirst && inside && !state.inside && !state.fired)
+                {
+                    FiredTriggers++;
+                    Emit(state.spec.node, 1); // OnStartTouch
+                    Emit(state.spec.node, 0); // OnTrigger
+                    if (state.spec.once) state.fired = true;
+                }
+                if (!suppressFirst && !inside && state.inside && !state.fired)
+                    Emit(state.spec.node, 2);
+                state.inside = inside;
+            }
+            suppressFirst = false;
+            foreach (var state in states.Values)
+            {
+                if (state.resetAt >= 0 && time >= state.resetAt)
+                { state.resetAt = -1; state.fired = false; }
+            }
+            Drain();
+        }
+
+        private static void SetBrush(State state)
+        {
+            var renderer = state.transform.GetComponent<MeshRenderer>();
+            var collider = state.transform.GetComponent<MeshCollider>();
+            if (renderer != null) renderer.enabled = state.enabled;
+            if (collider != null) collider.enabled = state.enabled;
+        }
+
+        public void AdvanceMovers(Transform rig, CharacterController body, float dt)
+        {
+            if (!begun) return;
+            ImportedLinearMover rider = null;
+            if (Physics.Raycast(rig.position + Vector3.up * .35f, Vector3.down, out var hit, .7f, ~0, QueryTriggerInteraction.Ignore))
+                rider = hit.collider.GetComponentInParent<ImportedLinearMover>();
+            Vector3 before = rider != null ? rider.transform.position : Vector3.zero;
+            foreach (var state in states.Values)
+                if (state.mover != null && state.transform.gameObject.activeInHierarchy) state.mover.Advance(dt);
+            if (rider != null)
+            {
+                Vector3 delta = rider.transform.position - before;
+                if (delta.sqrMagnitude > .0000001f) body.Move(delta);
+            }
+        }
+
+        public void Press(int node)
+        {
+            if (!begun || !states.TryGetValue(node, out var state) || state.spec.kind != "button" ||
+                !state.enabled || state.locked || state.fired) return;
+            Emit(node, 3);
+            if (state.spec.resetDelay != 0)
+            {
+                state.fired = true;
+                state.resetAt = state.spec.resetDelay > 0 ? time + state.spec.resetDelay : -1;
+            }
+            Drain();
+        }
+
+        public void SendInput(int node, int input, string parameter = null)
+        {
+            if (!states.TryGetValue(node, out var target)) return;
+            deliveries.Add(new Delivery { target = target, input = input, due = time, parameter = parameter });
+            Drain();
+        }
+
+        private void OnSceneFinished(int node) => Emit(node, 35);
+
+        private void Emit(int node, int output, float? value = null)
+        {
+            if (!states.TryGetValue(node, out var source)) return;
+            var links = source.spec.links ?? Array.Empty<MapLogicData.Link>();
+            // When a map output unlocks and opens the same door, unlock first.
+            foreach (var link in links.Where(l => l.output == output)
+                .OrderBy(l => l.input == 9 ? 0 : l.input == 8 ? 2 : 1))
+            {
+                if (!states.TryGetValue(link.target, out var target)) continue;
+                if (link.once && !firedLinks.Add(link)) continue;
+                deliveries.Add(new Delivery { target = target, input = link.input,
+                    due = time + Mathf.Max(0, link.delay), parameter = link.parameter, value = value });
+            }
+        }
+
+        private void Drain()
+        {
+            if (draining) return;
+            draining = true;
+            try
+            {
+            // Bound feedback loops while allowing immediate relay chains.
+            for (int budget = 0; budget < 512; budget++)
+            {
+                int index = deliveries.FindIndex(d => d.due <= time);
+                if (index < 0) return;
+                var delivery = deliveries[index];
+                deliveries.RemoveAt(index);
+                Apply(delivery);
+            }
+            Debug.LogWarning("[MapLogic] Event budget reached.");
+            }
+            finally { draining = false; }
+        }
+
+        public void Dispose()
+        {
+            if (narrative != null) narrative.SceneFinished -= OnSceneFinished;
+            foreach (var remove in unsubscribe) remove();
+            unsubscribe.Clear();
+            deliveries.Clear();
+        }
+
+        private void Apply(Delivery d)
+        {
+            var s = d.target;
+            int input = d.input;
+            if (s.mover != null)
+            {
+                if (input == 14) s.killed = true;
+                if (input == 12 && s.killed) return;
+                s.mover.Input(input, d.parameter);
+            }
+            if (input == 12)
+            {
+                if (s.killed) return;
+                s.enabled = true; s.fired = false;
+                if (s.spec.kind == "brush") SetBrush(s);
+                s.door?.ApplyInput(input);
+                if (s.spec.kind == "portal") portals?.SetEnabled(s.spec.node, true);
+                return;
+            }
+            if (input == 13 || input == 14)
+            {
+                if (input == 14) s.killed = true;
+                s.enabled = false; s.inside = false;
+                if (s.spec.kind == "brush") SetBrush(s);
+                if (s.spec.kind == "scene") narrative?.StopScene(s.spec.node);
+                s.door?.ApplyInput(input);
+                if (s.spec.kind == "portal") portals?.SetEnabled(s.spec.node, false);
+                return;
+            }
+            if (input == 8 || input == 9) { s.locked = input == 8; s.door?.ApplyInput(input); return; }
+            if (s.mover != null) return;
+            if (s.spec.kind == "door") { s.door?.ApplyInput(input); return; }
+            if (!s.enabled) return;
+            switch (s.spec.kind)
+            {
+                case "relay":
+                    if (input == 0) Emit(s.spec.node, 0, d.value);
+                    break;
+                case "scene":
+                    if (input == 0 || input == 1)
+                    {
+                        Emit(s.spec.node, 33);
+                        narrative?.PlayScene(s.spec.node, s.spec.cues);
+                    }
+                    break;
+                case "button":
+                    if (input == 0) Press(s.spec.node);
+                    break;
+                case "counter":
+                    CounterInput(s, input, d);
+                    break;
+                case "case":
+                    if (input == 34 || input == 35) PickCase(s, input == 35);
+                    else if (input == 36 && int.TryParse(d.parameter, out int index))
+                        Emit(s.spec.node, index >= 1 && index <= 16 ? 11 + index : 28);
+                    break;
+            }
+        }
+
+        private static float Number(Delivery d)
+        {
+            if (float.TryParse(d.parameter, NumberStyles.Float, CultureInfo.InvariantCulture, out float n)) return n;
+            return d.value ?? 0;
+        }
+
+        private void CounterInput(State s, int input, Delivery d)
+        {
+            float n = Number(d), next = s.value;
+            switch (input)
+            {
+                case 23: case 24: case 36: next = n; break;
+                case 37: next += n; break;
+                case 38: next -= n; break;
+                case 39: if (Mathf.Approximately(n, 0)) return; next /= n; break;
+                case 40: next *= n; break;
+                case 41: Emit(s.spec.node, 32, s.value); return;
+                case 42: s.value = Mathf.Clamp(n, s.spec.minimum, s.spec.maximum); return;
+                default: return;
+            }
+            float previous = s.value;
+            s.value = Mathf.Clamp(next, s.spec.minimum, s.spec.maximum);
+            Emit(s.spec.node, 31, s.value);
+            if (Mathf.Approximately(previous, s.value)) return;
+            if (Mathf.Approximately(s.value, s.spec.maximum)) Emit(s.spec.node, 30, s.value);
+            if (Mathf.Approximately(s.value, s.spec.minimum)) Emit(s.spec.node, 29, s.value);
+        }
+
+        private void PickCase(State s, bool shuffle)
+        {
+            var choices = (s.spec.links ?? Array.Empty<MapLogicData.Link>())
+                .Select(l => l.output).Where(o => o >= 12 && o <= 27).Distinct().OrderBy(o => o).ToList();
+            if (choices.Count == 0) return;
+            int output;
+            if (!shuffle) output = choices[random.Next(choices.Count)];
+            else
+            {
+                if (s.shuffleIndex >= s.shuffle.Count)
+                {
+                    s.shuffle.Clear(); s.shuffle.AddRange(choices);
+                    for (int i = s.shuffle.Count - 1; i > 0; i--)
+                    { int j = random.Next(i + 1); int v = s.shuffle[i]; s.shuffle[i] = s.shuffle[j]; s.shuffle[j] = v; }
+                    s.shuffleIndex = 0;
+                }
+                output = s.shuffle[s.shuffleIndex++];
+            }
+            Emit(s.spec.node, output);
+        }
+    }
+}

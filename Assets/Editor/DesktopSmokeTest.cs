@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using OfficeQuest;
 using UnityEditor;
@@ -82,14 +83,17 @@ public static class DesktopSmokeTest
                 var voice = Field<AudioSource>(director, "voice");
                 if (director.ActiveCue != "" || director.Caption != "" || voice.isPlaying || voice.clip != null)
                     throw new Exception("Skipping did not stop the opening narration.");
-                using (var frames = new IntroFrames())
-                    if (!frames.Load() || !frames.Show(10f) || frames.Texture == null)
-                        throw new Exception("Opening frame fallback could not decode.");
                 var door = Array.Find(UnityEngine.Object.FindObjectsByType<ImportedHingedDoor>(FindObjectsSortMode.None),
                     d => d.name == "427door");
                 if (door == null) throw new Exception("Door 427 not found.");
+                if (door.IsLocked) return; // The authored spawn relay unlocks it after one second.
+                using (var frames = new IntroFrames())
+                    if (!frames.Load() || !frames.Show(10f) || frames.Texture == null)
+                        throw new Exception("Opening frame fallback could not decode.");
+                if (!door.IsOpen || door.IsLocked) throw new Exception("Door 427 did not start open and unlock.");
                 door.GetComponent<OfficeAction>().InvokeAction();
-                if (!Field<bool>(door, "open")) throw new Exception("Door did not open.");
+                if (door.IsOpen) throw new Exception("Door 427 did not close.");
+                door.Advance(2f);
                 CheckPortal(Field<OfficePortals>(player, "portals"));
                 menu.Open(Camera.main.transform);
                 SessionState.SetInt(Stage, 3);
@@ -131,6 +135,8 @@ public static class DesktopSmokeTest
     {
         if (portals == null || !portals.Available || !portals.HasRightPair || !portals.HasLoungePair) throw new Exception("Portal pairs unavailable.");
         var ends = Field<Transform[]>(portals, "ends");
+        var centers = Field<Vector3[]>(portals, "centers");
+        var targets = Field<int[]>(portals, "targets");
         Transform lounge = ends[5];
         while (lounge.parent != null && lounge.parent.name != "Map 1 local geometry") lounge = lounge.parent;
         if (!portals.IsDestinationNear(lounge, ends[4].position, 10f) ||
@@ -140,24 +146,31 @@ public static class DesktopSmokeTest
         var head = new GameObject("Portal test head").transform;
         head.SetParent(rig.transform, false);
         var body = rig.AddComponent<CharacterController>();
+        var activated = new List<GameObject>();
         try
         {
-            for (int i = 0; i < ends.Length; i++)
+            // The synthetic rig is independent of the real player used by area streaming.
+            // Temporarily activate the six portal areas for the traversal test.
+            for (int i = 0; i < 6; i++)
+                for (Transform t = ends[i]; t != null; t = t.parent)
+                    if (!t.gameObject.activeSelf) { activated.Add(t.gameObject); t.gameObject.SetActive(true); }
+            for (int i = 0; i < 6; i++)
             {
                 portals.ResetTracking();
-                rig.transform.position = ends[i].TransformPoint(new Vector3(0, .8f, .05f));
+                rig.transform.position = ends[i].TransformPoint(centers[i] + new Vector3(0, 0, .05f));
                 portals.Traverse(rig.transform, head, body, .02f);
-                var crossing = new Vector3(0, .8f, -.05f);
-                rig.transform.position = ends[i].TransformPoint(crossing);
+                var crossing = new Vector3(0, 0, -.05f);
+                rig.transform.position = ends[i].TransformPoint(centers[i] + crossing);
                 portals.Traverse(rig.transform, head, body, .02f);
-                var expected = ends[i ^ 1].TransformPoint(Quaternion.Euler(0, 180, 0) * crossing);
+                var expected = ends[targets[i]].TransformPoint(centers[targets[i]] + Quaternion.Euler(0, 180, 0) * crossing);
                 if (Vector3.Distance(head.position, expected) > .05f)
-                    throw new Exception("Portal traversal produced the wrong position.");
+                    throw new Exception("Portal traversal produced the wrong position for " + i + ".");
             }
         }
         finally
         {
             portals.ResetTracking();
+            for (int i = activated.Count - 1; i >= 0; i--) activated[i].SetActive(false);
             UnityEngine.Object.Destroy(rig);
         }
     }

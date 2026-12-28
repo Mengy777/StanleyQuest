@@ -102,6 +102,10 @@ public static class StanleyMapImporter
         if (data == null || data.meshes.Length == 0 || data.nodes.Length == 0)
             throw new InvalidDataException("Map data is empty.");
 
+        var logic = menu ? null : MapLogicData.Load();
+        if (!menu && logic?.entities == null)
+            throw new FileNotFoundException("Export Map1Logic.json before importing Map 1.");
+        var logicNodes = logic?.entities.ToDictionary(e => e.node);
         var lightmaps = new List<Texture2D>();
         if (!menu)
         {
@@ -269,14 +273,6 @@ public static class StanleyMapImporter
                 if (parts.Length > 1 && int.TryParse(parts[1], out int area) && area > 6 && area != 27)
                     streamingAreas.Add(obj.transform);
             }
-            // The original scene opens these two panels when the hall is entered.
-            if (!menu && node.colliders != null && node.colliders.Length > 0 && node.mesh >= 0 &&
-                (node.name == "theroomleftdoor" || node.name == "theroomrightdoor"))
-            {
-                Vector3 up = obj.transform.parent.InverseTransformDirection(Vector3.up);
-                float angle = node.name == "theroomleftdoor" ? -90f : 90f;
-                obj.transform.localRotation = Quaternion.AngleAxis(angle, up) * node.rotation;
-            }
             // Alternate story states are activated by the original game's logic.
             // The exported scene has no such logic, so keep them inactive initially.
             inactiveVariants[i] = node.name.StartsWith("zaxis_", StringComparison.OrdinalIgnoreCase)
@@ -313,10 +309,9 @@ public static class StanleyMapImporter
                     lightmapBindings.Add(new ImportedLightmaps.Binding
                     { renderer = renderer, index = node.lightmap, scaleOffset = node.lightmapST });
             }
-            // These additional source doors use box colliders and conventional hinges.
-            bool hinged = !menu && (node.door || (node.mesh >= 0 &&
-                node.colliders != null && node.colliders.Any(c => c.kind == "BoxCollider") &&
-                IsAdditionalHingedDoor(node.name)));
+            MapLogicData.Entity logicNode = null;
+            if (logicNodes != null) logicNodes.TryGetValue(i, out logicNode);
+            bool hinged = logicNode != null && logicNode.kind == "door";
             foreach (var col in menu || node.name == "theroomrightdoor (1)"
                 ? Array.Empty<ColliderSpec>() : node.colliders ?? Array.Empty<ColliderSpec>())
             {
@@ -348,8 +343,11 @@ public static class StanleyMapImporter
             if (hinged)
             {
                 var door = obj.AddComponent<ImportedHingedDoor>();
-                if (node.name == "bossentrancedoor1") door.SetOpeningAngle(-95f);
+                door.Configure(logicNode);
+                if (logicNode.usable && obj.GetComponent<OfficeAction>() == null) obj.AddComponent<OfficeAction>();
             }
+            else if (logicNode != null && logicNode.kind == "button" && obj.GetComponent<OfficeAction>() == null)
+                obj.AddComponent<OfficeAction>();
         }
 
         // Limit dynamic lights for the standalone headset.
@@ -387,25 +385,6 @@ public static class StanleyMapImporter
         if (!menu && streamingAreas.Count > 0)
             root.AddComponent<MapAreaVisibility>().Configure(streamingAreas.ToArray());
         return root;
-    }
-
-    private static bool IsAdditionalHingedDoor(string name)
-    {
-        switch (name)
-        {
-            case "meetingroomdoor":
-            case "meetingroomdoorexit":
-            case "maintanenceexitdoor":
-            case "phonedoor":
-            case "staircasedoor":
-            case "broomclosetdoor":
-            case "executivebathroomdoor":
-            case "bossentrancedoor":
-            case "bossentrancedoor1":
-                return true;
-            default:
-                return false;
-        }
     }
 
     private static bool IsHiddenSurfaceMaterial(string name)
@@ -458,7 +437,14 @@ public static class StanleyMapImporter
     public static void ImportAndBuild()
     {
         Import();
+        ValidateAndBuild();
+    }
+
+    public static void ValidateAndBuild()
+    {
         NarrativeTest.Run();
+        MapLogicTest.Run();
+        EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
         StanleyQuestBuild.BuildStanleyQuestAndroid();
     }
 }

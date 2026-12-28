@@ -2,9 +2,9 @@
 
 **Неофициальный VR-порт The Stanley Parable: Ultra Deluxe для Meta Quest 3 и Quest 3S.**
 
-**Готовность полного порта — примерно 19%.**
+**Готовность полного порта — примерно 20%.**
 
-`███░░░░░░░░░░░░░░░░░` 16%
+`████░░░░░░░░░░░░░░░░` 20%
 
 Это ручная оценка объёма работ для всей игры, включая маршруты и концовки. Сейчас готовы основа VR, часть первой карты и базовые взаимодействия. Большинство сцен, сюжетная логика, озвучка, оптимизация и проверка всех маршрутов остаются в работе. Оценка будет обновляться по мере разработки.
 
@@ -27,11 +27,13 @@ StanleyQuest разрабатывается на Unity с использован
 
 ## Текущий статус
 
-Есть расширенная офисная карта, базовое управление и инструменты Android-сборки. На Quest 3S ранее подтверждены отображение начальной комнаты, перемещение и открывание дверей. Новые области и переходы требуют проверки на шлеме. Поддержку Quest 3 предстоит проверить отдельно.
+Есть расширенная офисная карта, базовое управление и инструменты Android-сборки. На Quest 3S ранее подтверждены отображение начальной комнаты, перемещение и открывание дверей. Новые сюжетные изменения требуют проверки на шлеме. Поддержку Quest 3 предстоит проверить отдельно.
 
-Локальный импорт переносит выбранные области карты `map1`, включая начальную комнату и прилегающие офисные переходы. Импортируются геометрия, основные текстуры, режимы прозрачности и коллайдеры. Служебные поверхности и альтернативные сюжетные объекты скрыты при старте. Для выбранных дверей реализовано открывание контроллером. На Quest 3S проверены ходьба, открывание двери и отображение расширенных переходов. Сюжетные события и концовки продолжают разрабатываться.
+Локальный импорт переносит выбранные области карты map1, включая начальную комнату, офисные переходы, лестницу, кабинет руководителя, склад и лаунж. Импортируются геометрия, текстуры, прозрачность, коллайдеры и запечённое освещение. Служебные поверхности и альтернативные состояния скрываются при старте.
 
-Добавлены объёмные кисти с суставами, ногтями и анимацией пальцев от кнопок контроллера. Отслеживание голых рук пока не реализовано. Вступительный ролик показывается на закреплённом в пространстве экране, его можно пропустить триггером. Реплики рассказчика воспроизводятся из локальных файлов игры, субтитры учитывают длительность записей и паузу. После зала с двумя дверями импортированы дополнительные офисные и служебные области, лестница, кабинет руководителя, склад и лаунж. Реализованы переходы через три пары порталов, распознавание выбора двери и открывание ряда новых дверей. Из локальных данных подготовлены 50 связей сюжетных событий и 52 дорожки озвучки с русскими субтитрами. Удалённые области активируются по расстоянию и при приближении к связанному порталу. Некоторые оригинальные сценарии, в том числе лифты, сложные условия и концовки, ещё требуют реализации.
+Сюжетная система читает связи 566 объектов карты. Для 90 поворотных дверей используются исходные углы, блокировки и возможность взаимодействия. Система также управляет 18 движущимися объектами и 49 переключаемыми частями окружения. Триггеры, реле, кнопки, счётчики, порталы и сцены передают события с задержками и ограничениями повторного запуска. Реплики запускаются по связям сцены и сопровождаются русскими субтитрами. Неподключённые порталы перекрыты, а защита пола помогает избежать провалов в отсутствующие области.
+
+Перенесена поддержка выбранных типов событий первой карты. Лифты, часть специальных объектов, переходы между картами и полное прохождение всех концовок ещё не реализованы. Оригинальная игровая логика целиком не исполняется.
 
 Вступление центрируется перед взглядом при первом кадре. Пропуск останавливает озвучку и убирает субтитры, а события, внутри которых игрок уже находится, не запускаются повторно до выхода и возвращения.
 
@@ -79,15 +81,15 @@ python Tools/export_menu_font.py --data "GAME_DATA" --output "Assets/ThirdPartyG
 ```powershell
 python -m pip install -r Tools/requirements-story-export.txt
 python Tools/export_story_cues.py --data "GAME_DATA" --unity-data "UNITY_DATA" --map Assets/ThirdPartyGameData/Map1/map.json --output Assets/ThirdPartyGameData/Resources/Story/Map1Story.json
-python Tools/export_story_lines.py --data "GAME_DATA" --story Assets/ThirdPartyGameData/Resources/Story/Map1Story.json --output Assets/ThirdPartyGameData/Resources/Story/Map1Lines.json --language ru
+python Tools/export_map_logic.py --data "GAME_DATA" --unity-data "UNITY_DATA" --map Assets/ThirdPartyGameData/Map1/map.json --output Assets/ThirdPartyGameData/Resources/Story/Map1Logic.json
 python -m unittest discover -s Tools/tests
 ```
 
 Экспортёр учитывает прямые команды запуска и остановки сцен, а также временные метки субтитров. Сложные условия и последовательности оригинальной логики пока требуют отдельной реализации. Для локального экспорта озвучки нужен `vgmstream-cli` и файл `StreamingAssets/voice.default` из вашей копии игры.
 
 ```powershell
-python Tools/export_story_audio.py --data "GAME_DATA" --bundle "GAME_DATA/StreamingAssets/voice.default" --decoder "VGMSTREAM_CLI" --work "LOCAL_WORK" --story Assets/ThirdPartyGameData/Resources/Story/Map1Story.json --output Assets/ThirdPartyGameData/Resources/StoryAudio
-python Tools/export_story_lines.py --data "GAME_DATA" --story Assets/ThirdPartyGameData/Resources/Story/Map1Story.json --output Assets/ThirdPartyGameData/Resources/Story/Map1Lines.json --audio Assets/ThirdPartyGameData/Resources/StoryAudio --extra two_doors_right_00
+python Tools/export_story_audio.py --data "GAME_DATA" --bundle "GAME_DATA/StreamingAssets/voice.default" --decoder "VGMSTREAM_CLI" --work "LOCAL_WORK" --story Assets/ThirdPartyGameData/Resources/Story/Map1Story.json --logic Assets/ThirdPartyGameData/Resources/Story/Map1Logic.json --output Assets/ThirdPartyGameData/Resources/StoryAudio
+python Tools/export_story_lines.py --data "GAME_DATA" --story Assets/ThirdPartyGameData/Resources/Story/Map1Story.json --output Assets/ThirdPartyGameData/Resources/Story/Map1Lines.json --logic Assets/ThirdPartyGameData/Resources/Story/Map1Logic.json --audio Assets/ThirdPartyGameData/Resources/StoryAudio --extra two_doors_right_00
 ```
 
 Для вступления подготовьте локальное видео и резервные кадры. Нужен `ffmpeg` с кодировщиком H.264.
@@ -98,7 +100,7 @@ python Tools/prepare_intro.py --input "GAME_DATA/StreamingAssets/video/intro_30f
 
 На Android видео копируется в локальный кэш приложения перед воспроизведением. Если декодер не выдаёт первый кадр, включается резервная последовательность кадров. Карта скрыта до завершения или пропуска вступления.
 
-Проверка связей в редакторе запускается методом `NarrativeTest.Run` в пакетном режиме Unity после импорта карты и сюжетных файлов.
+Проверки связей в редакторе запускаются методами `NarrativeTest.Run` и `MapLogicTest.Run` в пакетном режиме Unity после импорта карты и сюжетных файлов.
 
 Параметр `--areas` выбирает области карты. Без него экспортируются области 1 и 2. Импорт создаёт локальные файлы в игнорируемой Git папке. Экспортёр не переносит аудио и игровые скрипты.
 

@@ -20,6 +20,8 @@ namespace OfficeQuest
         private VrOpening opening;
         private OfficePortals portals;
         private MapAreaVisibility areaVisibility;
+        private MapLogicRuntime mapLogic;
+        private MapWalkGuard walkGuard;
         private bool openingNotified;
         private GameObject importedMap;
         private VrPointer pointer, otherPointer;
@@ -166,7 +168,14 @@ namespace OfficeQuest
                 voice.volume = .85f;
                 narrative = new NarrativeDirector(map != null ? map.transform : null, voice);
                 opening = new VrOpening();
-                portals = new OfficePortals(map != null ? map.transform : null, view);
+                var logicData = MapLogicData.Load();
+                portals = new OfficePortals(map != null ? map.transform : null, view, logicData);
+                if (logicData != null && map != null)
+                {
+                    narrative.ExternalLogic = true;
+                    mapLogic = new MapLogicRuntime(map.transform, logicData, narrative, portals);
+                    walkGuard = new MapWalkGuard(map.transform);
+                }
                 menu.RestartRequested += RestartLevel;
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
                 mapRoot = map;
@@ -370,6 +379,7 @@ namespace OfficeQuest
             if (opening != null && opening.Finished && !openingNotified)
             {
                 narrative?.OpeningFinished(opening.Skipped);
+                mapLogic?.Begin(opening.Skipped);
                 openingNotified = true;
             }
             if (opening != null && !opening.Finished)
@@ -385,6 +395,7 @@ namespace OfficeQuest
             }
             view.backgroundColor = new Color(.12f, .18f, .22f);
             areaVisibility?.UpdateVisible(head.position, portals);
+            mapLogic?.AdvanceMovers(rig, body, Time.unscaledDeltaTime);
 
             Vector3 forward = Vector3.ProjectOnPlane(head.forward, Vector3.up).normalized;
             if (forward.sqrMagnitude < 0.01f) forward = rig.forward;
@@ -392,7 +403,14 @@ namespace OfficeQuest
             body.center = new Vector3(head.localPosition.x, 0.85f, head.localPosition.z);
             Vector3 step = (forward * movement.y + rightDir * movement.x);
             if (step.magnitude > 1) step.Normalize();
-            body.Move((step * (menu != null ? menu.WalkSpeed : 1.65f) + Vector3.down * 0.4f) * Time.deltaTime);
+            Vector3 motion = step * (menu != null ? menu.WalkSpeed : 1.65f) * Time.deltaTime;
+            if (walkGuard != null)
+            {
+                Vector3 nextHead = head.position + motion;
+                if (!walkGuard.Allow(rig.position, head.position, nextHead, portals)) motion = Vector3.zero;
+                if (walkGuard.Recover(rig, body, head)) portals?.ResetTracking();
+            }
+            body.Move(motion + Vector3.down * (0.4f * Time.deltaTime));
             portals?.Traverse(rig, head, body, Time.unscaledDeltaTime);
             areaVisibility?.UpdateVisible(head.position, portals);
             focused = null;
@@ -414,6 +432,7 @@ namespace OfficeQuest
             }
             if (narrative != null)
             {
+                mapLogic?.Tick(head.position, Time.unscaledDeltaTime);
                 narrative.Tick(head.position, Time.unscaledDeltaTime);
                 hud.SetSubtitle(menu == null || menu.Subtitles ? narrative.Caption : "");
                 return;
@@ -438,7 +457,9 @@ namespace OfficeQuest
             portals?.ResetTracking();
             openingNotified = false;
             narrative?.Reset();
-            if (importedMap != null)
+            mapLogic?.Reset();
+            walkGuard?.Reset();
+            if (mapLogic == null && importedMap != null)
                 foreach (var door in importedMap.GetComponentsInChildren<ImportedHingedDoor>(true))
                     door.ResetDoor();
             storyLines.Clear();
@@ -469,6 +490,7 @@ namespace OfficeQuest
         {
             if (menu != null) menu.RestartRequested -= RestartLevel;
             opening?.Dispose();
+            mapLogic?.Dispose();
             portals?.Dispose();
             playerBody?.Dispose();
         }

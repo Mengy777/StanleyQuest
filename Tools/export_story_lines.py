@@ -139,6 +139,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--story", type=Path, required=True)
+    parser.add_argument("--logic", type=Path, help="Include linked Map 1 scenes")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--language", default="ru")
     parser.add_argument("--extra", nargs="*", default=[], help="Additional narration IDs")
@@ -146,6 +147,9 @@ def main():
     args = parser.parse_args()
     entries = json.loads(args.story.read_text(encoding="utf8"))["entries"]
     wanted = {entry["cue"].casefold() for entry in entries if entry.get("action", "start") == "start"}
+    if args.logic:
+        from map_logic_cues import linked_cues
+        wanted.update(linked_cues(args.logic))
     wanted.update(f"intro_{part}_{i:02d}" for part in (1, 2) for i in range(7))
     wanted.update(key.casefold() for key in args.extra)
     terms = find_localization(args.data, args.language)
@@ -162,6 +166,9 @@ def main():
         durations = find_voice_durations(args.data, wanted)
     lines = []
     for key in sorted(wanted):
+        if key == "silence" and key not in terms:
+            lines.append({"id": key, "seconds": durations.get(key, 0.0), "segments": []})
+            continue
         if key not in terms:
             print("Missing subtitle:", key)
             continue
