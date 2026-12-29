@@ -109,18 +109,33 @@ public static class StanleyQuestBuild
         string directory = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Builds", "Android"));
         Directory.CreateDirectory(directory);
         string apk = Path.Combine(directory, filename);
+        string staging = Path.Combine(directory, Path.GetFileNameWithoutExtension(filename) + ".building.apk");
         EditorUserBuildSettings.buildAppBundle = false;
         var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
         {
             scenes = scenePath == StanleyMapImporter.ScenePath
                 ? new[] { scenePath, StanleyMapImporter.Map2Scene, StanleyMapImporter.Map3Scene }
                 : new[] { scenePath },
-            locationPathName = apk,
+            locationPathName = staging,
             target = BuildTarget.Android,
             options = BuildOptions.Development
         });
         if (report.summary.result != BuildResult.Succeeded)
             throw new Exception("Android build failed: " + report.summary.result + ", errors " + report.summary.totalErrors);
+        if (!File.Exists(staging) || new FileInfo(staging).Length < 1024 * 1024)
+            throw new IOException("The new APK is missing or unexpectedly small: " + staging);
+        string previous = apk + ".previous";
+        if (File.Exists(apk))
+        {
+            if (File.Exists(previous)) File.Delete(previous);
+            File.Move(apk, previous);
+        }
+        try { File.Move(staging, apk); }
+        catch
+        {
+            if (!File.Exists(apk) && File.Exists(previous)) File.Move(previous, apk);
+            throw;
+        }
         Debug.Log("[StanleyQuestBuild] APK ready at " + apk);
         }
         finally

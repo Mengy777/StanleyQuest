@@ -4,13 +4,16 @@ using UnityEngine.Rendering;
 
 namespace OfficeQuest
 {
-    // The head and grip poses drive an inferred torso and a two-bone arm solve.
+    // The inferred torso and two-bone arms follow the simulated wrist poses.
     public sealed class PlayerBodyVisual : IDisposable
     {
         private readonly Transform space, torso;
         private readonly Arm left, right;
-        private float yaw;
+        private readonly PlayerLegsVisual legs;
+        private float yaw, scale = 1f;
+        private Vector3 lean;
         private bool initialized;
+        public float Reach => .60f * scale;
         private readonly Mesh torsoMesh, shirtMesh;
 
         public PlayerBodyVisual(Transform rig)
@@ -24,55 +27,89 @@ namespace OfficeQuest
             AddMesh(torso, "Shirt front", shirtMesh, SleeveVisual.Shirt);
             left = new Arm(rig, true);
             right = new Arm(rig, false);
+            legs = new PlayerLegsVisual(rig);
             torso.gameObject.SetActive(false);
         }
 
-        public void Tick(Transform head, Transform leftHand, HandVisual leftVisual,
-            Transform rightHand, HandVisual rightVisual, float dt)
+        // Estimate the torso once per frame from head and physical wrists.
+        // With no waist tracker, hand influence is deliberately limited.
+        public void Prepare(Transform head, Transform leftHand, Transform rightHand, float dt, float bodyScale)
         {
-            bool l = leftHand.gameObject.activeInHierarchy;
-            bool r = rightHand.gameObject.activeInHierarchy;
-            torso.gameObject.SetActive(l || r);
-            if (!l && !r)
-            {
-                left.Visible(false); right.Visible(false);
-                initialized = false;
-                return;
-            }
-            Vector3 headPos = space.InverseTransformPoint(head.position);
+            scale = Mathf.Clamp(bodyScale, .85f, 1.15f);
             Vector3 forward = space.InverseTransformDirection(head.forward);
             forward.y = 0;
-            float desired = forward.sqrMagnitude > .02f ? Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg : yaw;
+            float headYaw = forward.sqrMagnitude > .02f ? Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg : yaw;
+            float desired = headYaw;
+            if (leftHand.gameObject.activeInHierarchy && rightHand.gameObject.activeInHierarchy)
+            {
+                Vector3 midpoint = space.InverseTransformPoint((leftHand.position + rightHand.position) * .5f);
+                Vector3 relative = midpoint - space.InverseTransformPoint(head.position);
+                relative.y = 0;
+                if (relative.sqrMagnitude > .04f)
+                {
+                    float handYaw = Mathf.Atan2(relative.x, relative.z) * Mathf.Rad2Deg;
+                    desired += Mathf.Clamp(Mathf.DeltaAngle(headYaw, handYaw), -30f, 30f) * .3f;
+                    Vector3 wanted = Vector3.ClampMagnitude(relative - Quaternion.Euler(0, headYaw, 0) *
+                        Vector3.forward * (.28f * scale), .045f * scale);
+                    lean = Vector3.MoveTowards(lean, wanted, .20f * dt);
+                }
+            }
+            else lean = Vector3.MoveTowards(lean, Vector3.zero, .20f * dt);
             if (!initialized) { yaw = desired; initialized = true; }
             else
             {
                 yaw = Mathf.MoveTowardsAngle(yaw, desired, 110f * dt);
-                float delta = Mathf.DeltaAngle(yaw, desired);
-                if (Mathf.Abs(delta) > 35f) yaw = desired - Mathf.Sign(delta) * 35f;
+                float delta = Mathf.DeltaAngle(yaw, headYaw);
+                if (Mathf.Abs(delta) > 35f) yaw = headYaw - Mathf.Sign(delta) * 35f;
             }
-            Quaternion rot = Quaternion.Euler(0, yaw, 0);
-            torso.localPosition = headPos;
-            torso.localRotation = rot;
-            UpdateArm(left, l, true, headPos, rot, leftHand, leftVisual, dt);
-            UpdateArm(right, r, false, headPos, rot, rightHand, rightVisual, dt);
+            torso.localPosition = space.InverseTransformPoint(head.position) + lean;
+            torso.localRotation = Quaternion.Euler(0, yaw, 0);
+            torso.localScale = Vector3.one * scale;
         }
 
-        private void UpdateArm(Arm arm, bool visible, bool isLeft, Vector3 head,
-            Quaternion bodyRotation, Transform hand, HandVisual visual, float dt)
+        public Vector3 Shoulder(Transform head, bool isLeft)
+        {
+            float side = isLeft ? -1f : 1f;
+            Quaternion rotation = space.rotation * Quaternion.Euler(0, yaw, 0);
+            return head.position + space.TransformDirection(lean) +
+                rotation * (new Vector3(side * .182f, -.245f, -.035f) * scale);
+        }
+
+        public void Tick(Transform head, Transform leftHand, Transform rightHand, float dt)
+        {
+            bool l = leftHand.gameObject.activeInHierarchy;
+            bool r = rightHand.gameObject.activeInHierarchy;
+            torso.gameObject.SetActive(l || r);
+            legs.SetVisible(l || r);
+            if (!l && !r)
+            {
+                left.Visible(false); right.Visible(false);
+                initialized = false;
+                lean = Vector3.zero;
+                return;
+            }
+            Quaternion rot = Quaternion.Euler(0, yaw, 0);
+            UpdateArm(left, l, true, head, rot, leftHand, dt);
+            UpdateArm(right, r, false, head, rot, rightHand, dt);
+            legs.Tick(torso, dt, scale);
+        }
+
+        private void UpdateArm(Arm arm, bool visible, bool isLeft, Transform head,
+            Quaternion bodyRotation, Transform hand, float dt)
         {
             arm.Visible(visible);
             if (!visible) return;
             float side = isLeft ? -1f : 1f;
-            Vector3 shoulder = head + bodyRotation * new Vector3(side * .182f, -.245f, -.035f);
+            Vector3 shoulder = space.InverseTransformPoint(Shoulder(head, isLeft));
             Vector3 pole = bodyRotation * new Vector3(side * .75f, -1f, -.50f);
-            Vector3 wrist = space.InverseTransformPoint(hand.TransformPoint(visual.SleeveEndLocal));
+            Vector3 wrist = space.InverseTransformPoint(hand.position);
             Quaternion handRotation = Quaternion.Inverse(space.rotation) * hand.rotation;
-            arm.Solve(shoulder, wrist, handRotation, pole, dt);
+            arm.Solve(shoulder, wrist, handRotation, pole, dt, scale);
         }
 
         public void Dispose()
         {
-            left.Dispose(); right.Dispose();
+            left.Dispose(); right.Dispose(); legs.Dispose();
             if (torso != null) DestroyObject(torso.gameObject);
             DestroyObject(torsoMesh); DestroyObject(shirtMesh);
         }
@@ -161,13 +198,13 @@ namespace OfficeQuest
 
         private sealed class Arm : IDisposable
         {
-            private const int Rings = 19, Sides = 20, Stride = Sides + 1;
+            private const int Rings = 15, Sides = 16, Stride = Sides + 1;
             private readonly GameObject obj;
             private readonly Mesh mesh;
             private readonly Vector3[] vertices = new Vector3[Rings * Stride];
             private readonly Vector3[] normals = new Vector3[Rings * Stride];
             private readonly Vector4[] tangents = new Vector4[Rings * Stride];
-            private readonly Vector3[] centers = new Vector3[Rings], axes = new Vector3[Rings];
+            private readonly Vector3[] centers = new Vector3[Rings], axes = new Vector3[Rings], frames = new Vector3[Rings];
             private readonly float[] cos = new float[Stride], sin = new float[Stride];
             private Vector3 previousPole;
             private bool hasPole;
@@ -212,19 +249,21 @@ namespace OfficeQuest
                 if (!visible) hasPole = false;
             }
 
-            public void Solve(Vector3 shoulder, Vector3 wrist, Quaternion handRotation, Vector3 pole, float dt)
+            public void Solve(Vector3 shoulder, Vector3 wrist, Quaternion handRotation, Vector3 pole, float dt, float scale)
             {
                 Vector3 delta = wrist - shoulder;
                 float distance = delta.magnitude;
                 if (distance < .001f) return;
                 Vector3 dir = delta / distance;
                 // A small shoulder reach keeps the hand on the tracked pose at full extension.
-                shoulder += dir * Mathf.Clamp(distance - .53f, 0, .065f);
+                shoulder += dir * Mathf.Clamp((distance - .40f * scale) * .45f, 0, .060f * scale);
                 delta = wrist - shoulder;
                 distance = Mathf.Max(.001f, delta.magnitude);
                 dir = delta / distance;
-                float upper = .29f, lower = .255f;
-                float stretch = Mathf.Max(1, distance / (upper + lower - .001f));
+                float upper = .29f * scale, lower = .255f * scale;
+                // A small residual stretch covers estimation error at full reach.
+                // The hand driver limits the target to the arm's reachable region.
+                float stretch = Mathf.Clamp(distance / (upper + lower - .001f), 1, 1.04f);
                 upper *= stretch; lower *= stretch;
                 float along = Mathf.Clamp((upper * upper - lower * lower + distance * distance) / (2 * distance), -upper, upper);
                 float height = Mathf.Sqrt(Mathf.Max(0, upper * upper - along * along));
@@ -249,8 +288,8 @@ namespace OfficeQuest
                 Vector3 upperDir = (elbow - shoulder).normalized, lowerDir = (wrist - elbow).normalized;
                 Vector3 elbowDir = (upperDir + lowerDir).normalized;
                 if (elbowDir.sqrMagnitude < .1f) elbowDir = lowerDir;
-                Vector3 wristDir = handRotation * new Vector3(0, .35f, .93675f);
-                Vector3 a = shoulder - upperDir * .045f;
+                Vector3 wristDir = handRotation * Vector3.forward;
+                Vector3 a = shoulder - upperDir * (.045f * scale);
                 Vector3 b = shoulder + upperDir * (upper * .37f);
                 Vector3 c = elbow - elbowDir * (upper * .25f);
                 Vector3 d = elbow;
@@ -263,11 +302,25 @@ namespace OfficeQuest
                         Cubic(a, b, c, d, t * 2, out centers[i], out axes[i]);
                     else Cubic(d, e, f, wrist, (t - .5f) * 2, out centers[i], out axes[i]);
                 }
-                Vector3 u = handRotation * Vector3.right;
-                for (int r = Rings - 1; r >= 0; r--)
+                // Parallel transport a neutral elbow-plane frame, then distribute
+                // wrist roll across the forearm and upper arm. This keeps the
+                // cuff aligned without concentrating all twist at the wrist.
+                Vector3 neutral = Vector3.Cross(dir, projected).normalized;
+                frames[0] = Vector3.ProjectOnPlane(neutral, axes[0]).normalized;
+                for (int r = 1; r < Rings; r++)
+                    frames[r] = Vector3.ProjectOnPlane(
+                        Quaternion.FromToRotation(axes[r - 1], axes[r]) * frames[r - 1], axes[r]).normalized;
+                Vector3 wristAxis = Vector3.ProjectOnPlane(handRotation * Vector3.right, axes[Rings - 1]).normalized;
+                float twist = wristAxis.sqrMagnitude > .01f
+                    ? Vector3.SignedAngle(frames[Rings - 1], wristAxis, axes[Rings - 1]) : 0f;
+                float forearmTwist = Mathf.Clamp(twist, -80f, 80f);
+                float upperTwist = twist - forearmTwist;
+                for (int r = 0; r < Rings; r++)
                 {
-                    if (r < Rings - 1) u = Quaternion.FromToRotation(axes[r + 1], axes[r]) * u;
-                    u = Vector3.ProjectOnPlane(u, axes[r]).normalized;
+                    float alongArm = r / (float)(Rings - 1);
+                    float roll = upperTwist * Mathf.SmoothStep(0, 1, Mathf.Clamp01(alongArm * 2)) +
+                        forearmTwist * Mathf.SmoothStep(0, 1, Mathf.Clamp01(alongArm * 2 - 1));
+                    Vector3 u = Quaternion.AngleAxis(roll, axes[r]) * frames[r];
                     Vector3 v = Vector3.Cross(axes[r], u).normalized;
                     float t = r / (float)(Rings - 1);
                     float rx, ry;
@@ -291,6 +344,7 @@ namespace OfficeQuest
                         float k = Mathf.SmoothStep(0, 1, (t - .68f) / .32f);
                         rx = Mathf.Lerp(.064f, .033f, k); ry = Mathf.Lerp(.068f, .046f, k);
                     }
+                    rx *= scale; ry *= scale;
                     for (int s = 0; s <= Sides; s++)
                     {
                         float co = cos[s], si = sin[s];
@@ -302,7 +356,11 @@ namespace OfficeQuest
                     }
                 }
                 mesh.vertices = vertices; mesh.normals = normals; mesh.tangents = tangents;
-                mesh.RecalculateBounds();
+                var bounds = new Bounds(shoulder, Vector3.zero);
+                bounds.Encapsulate(wrist);
+                bounds.Encapsulate(elbow);
+                bounds.Expand(.25f);
+                mesh.bounds = bounds;
             }
 
             private static void Cubic(Vector3 a, Vector3 b, Vector3 c, Vector3 d, float t,

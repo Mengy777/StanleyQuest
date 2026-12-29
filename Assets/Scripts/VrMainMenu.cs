@@ -14,7 +14,7 @@ namespace OfficeQuest
             public Action action;
         }
 
-        private enum Page { Main, Settings, Hands, Credits }
+        private enum Page { Main, Settings, Hands, Body, Credits }
         private readonly List<Button> buttons = new List<Button>();
         private Transform root, content;
         private Button hovered;
@@ -28,7 +28,14 @@ namespace OfficeQuest
         public float TurnAngle { get; private set; } = 30f;
         public bool SmoothTurn { get; private set; }
         public float WalkSpeed { get; private set; } = 1.65f;
-        public Vector3 HandOffset { get; private set; }
+        private HandCalibration leftCalibration, rightCalibration;
+        private bool editLeft;
+        private int calibrationAxis;
+        private bool editRotation;
+        public bool FloorTracking { get; set; }
+        public float AvatarScale { get; private set; } = 1f;
+
+        public HandCalibration GetCalibration(bool left) => left ? leftCalibration : rightCalibration;
 
         public void Initialize(GameObject map)
         {
@@ -37,8 +44,12 @@ namespace OfficeQuest
             TurnAngle = PlayerPrefs.GetInt("StanleyQuest.Turn", 0) == 1 ? 45f : 30f;
             SmoothTurn = PlayerPrefs.GetInt("StanleyQuest.Turn", 0) == 2;
             WalkSpeed = PlayerPrefs.GetInt("StanleyQuest.SlowWalk", 0) != 0 ? 1.1f : 1.65f;
-            HandOffset = new Vector3(PlayerPrefs.GetFloat("StanleyQuest.HandX", 0),
+            AvatarScale = Mathf.Clamp(PlayerPrefs.GetFloat("StanleyQuest.AvatarScale", 1f), .85f, 1.15f);
+            Vector3 legacy = new Vector3(PlayerPrefs.GetFloat("StanleyQuest.HandX", 0),
                 PlayerPrefs.GetFloat("StanleyQuest.HandY", 0), PlayerPrefs.GetFloat("StanleyQuest.HandZ", 0));
+            leftCalibration = LoadCalibration("Left", new HandCalibration {
+                position = new Vector3(-legacy.x, legacy.y, legacy.z) });
+            rightCalibration = LoadCalibration("Right", new HandCalibration { position = legacy });
             root = new GameObject("StanleyQuest menu").transform;
             if (Application.isPlaying) DontDestroyOnLoad(root.gameObject);
             root.gameObject.SetActive(false);
@@ -123,17 +134,39 @@ namespace OfficeQuest
             }
             else if (page == Page.Hands)
             {
-                AddButton(.080f, "Выше", () => AdjustHand(Vector3.up));
-                AddButton(-.018f, "Ниже", () => AdjustHand(Vector3.down));
-                AddButton(-.116f, "Вперёд", () => AdjustHand(Vector3.forward));
-                AddButton(-.214f, "Назад по оси", () => AdjustHand(Vector3.back));
-                AddButton(-.312f, "Наружу", () => AdjustHand(Vector3.right));
-                AddButton(-.410f, "Внутрь", () => AdjustHand(Vector3.left));
-                AddButton(-.508f, "Сбросить", () => { HandOffset = Vector3.zero; SaveSettings(); Draw(); });
+                AddButton(.080f, "Кисть  ·  " + (editLeft ? "Левая" : "Правая"), () =>
+                { editLeft = !editLeft; Draw(); });
+                AddButton(-.018f, "Режим  ·  " + (editRotation ? "Поворот" : "Позиция"), () =>
+                { editRotation = !editRotation; Draw(); });
+                AddButton(-.116f, "Ось  ·  " + "XYZ"[calibrationAxis], () =>
+                { calibrationAxis = (calibrationAxis + 1) % 3; Draw(); });
+                AddButton(-.214f, "+", () => AdjustHand(1));
+                AddButton(-.312f, "−", () => AdjustHand(-1));
+                AddButton(-.410f, "Сбросить кисть", () =>
+                { if (editLeft) leftCalibration = default; else rightCalibration = default; SaveSettings(); Draw(); });
+                AddButton(-.508f, "Пропорции тела", () => { page = Page.Body; Draw(); });
                 AddButton(-.606f, "Назад", () => { page = Page.Settings; Draw(); });
                 var values = VrText.Create(content, new Vector3(.43f, -.22f, -.014f), 1.1f, .24f, Color.white, true, 3);
-                values.SetText("Смещение, мм\n" + Mathf.RoundToInt(HandOffset.x * 1000) + " / " +
-                    Mathf.RoundToInt(HandOffset.y * 1000) + " / " + Mathf.RoundToInt(HandOffset.z * 1000));
+                HandCalibration c = GetCalibration(editLeft);
+                values.SetText("Позиция, мм\n" + FormatVector(c.position * 1000f) +
+                    "\nПоворот, °\n" + FormatVector(c.euler));
+            }
+            else if (page == Page.Body)
+            {
+                AddButton(.07f, FloorTracking ? "Измерить стоя" : "Нет трекинга пола", () =>
+                {
+                    if (FloorTracking && root.parent != null)
+                    {
+                        AvatarScale = Mathf.Clamp(root.parent.localPosition.y / 1.65f, .85f, 1.15f);
+                        SaveSettings(); Draw();
+                    }
+                });
+                AddButton(-.06f, "Крупнее", () => { AvatarScale = Mathf.Min(1.15f, AvatarScale + .02f); SaveSettings(); Draw(); });
+                AddButton(-.19f, "Мельче", () => { AvatarScale = Mathf.Max(.85f, AvatarScale - .02f); SaveSettings(); Draw(); });
+                AddButton(-.32f, "Сбросить", () => { AvatarScale = 1f; SaveSettings(); Draw(); });
+                AddButton(-.45f, "Назад", () => { page = Page.Hands; Draw(); });
+                var value = VrText.Create(content, new Vector3(.43f, -.22f, -.014f), 1.1f, .24f, Color.white, true, 2);
+                value.SetText("Масштаб тела\n" + Mathf.RoundToInt(AvatarScale * 100) + "%");
             }
             else
             {
@@ -150,11 +183,11 @@ namespace OfficeQuest
         {
             float x = page == Page.Main ? -.98f : -.91f;
             float width = page == Page.Main ? .64f : .78f;
-            float height = page == Page.Main ? .12f : page == Page.Hands ? .084f : .10f;
+            float height = page == Page.Main ? .12f : (page == Page.Hands || page == Page.Body) ? .084f : .10f;
             var button = new Button { rect = new Rect(x - width / 2, y - height / 2, width, height), action = action };
             button.background = VrSurface.Create(content, new Vector3(x, y, -.005f), width, height, "F4DE23FF", 2);
             button.background.gameObject.SetActive(false);
-            button.label = VrText.Create(content, new Vector3(x + .025f, y, -.014f), width - .10f, page == Page.Hands ? .053f : .072f,
+            button.label = VrText.Create(content, new Vector3(x + .025f, y, -.014f), width - .10f, (page == Page.Hands || page == Page.Body) ? .053f : .072f,
                 Color.white, true, 1, false, page == Page.Main);
             button.label.SetText(label);
             buttons.Add(button);
@@ -165,17 +198,44 @@ namespace OfficeQuest
             PlayerPrefs.SetInt("StanleyQuest.Subtitles", Subtitles ? 1 : 0);
             PlayerPrefs.SetInt("StanleyQuest.Turn", SmoothTurn ? 2 : TurnAngle == 45 ? 1 : 0);
             PlayerPrefs.SetInt("StanleyQuest.SlowWalk", WalkSpeed < 1.5f ? 1 : 0);
-            PlayerPrefs.SetFloat("StanleyQuest.HandX", HandOffset.x);
-            PlayerPrefs.SetFloat("StanleyQuest.HandY", HandOffset.y);
-            PlayerPrefs.SetFloat("StanleyQuest.HandZ", HandOffset.z);
+            PlayerPrefs.SetFloat("StanleyQuest.AvatarScale", AvatarScale);
+            SaveCalibration("Left", leftCalibration);
+            SaveCalibration("Right", rightCalibration);
             PlayerPrefs.Save();
         }
 
-        private void AdjustHand(Vector3 direction)
+        private static string FormatVector(Vector3 v) =>
+            Mathf.RoundToInt(v.x) + " / " + Mathf.RoundToInt(v.y) + " / " + Mathf.RoundToInt(v.z);
+
+        private static HandCalibration LoadCalibration(string side, HandCalibration fallback)
         {
-            HandOffset += direction * .005f;
-            HandOffset = new Vector3(Mathf.Clamp(HandOffset.x, -.06f, .06f),
-                Mathf.Clamp(HandOffset.y, -.06f, .06f), Mathf.Clamp(HandOffset.z, -.06f, .06f));
+            string key = "StanleyQuest.Calibration." + side;
+            if (!PlayerPrefs.HasKey(key + ".PX")) return fallback;
+            return new HandCalibration {
+                position = new Vector3(PlayerPrefs.GetFloat(key + ".PX"), PlayerPrefs.GetFloat(key + ".PY"), PlayerPrefs.GetFloat(key + ".PZ")),
+                euler = new Vector3(PlayerPrefs.GetFloat(key + ".RX"), PlayerPrefs.GetFloat(key + ".RY"), PlayerPrefs.GetFloat(key + ".RZ"))
+            };
+        }
+
+        private static void SaveCalibration(string side, HandCalibration c)
+        {
+            string key = "StanleyQuest.Calibration." + side;
+            PlayerPrefs.SetFloat(key + ".PX", c.position.x);
+            PlayerPrefs.SetFloat(key + ".PY", c.position.y);
+            PlayerPrefs.SetFloat(key + ".PZ", c.position.z);
+            PlayerPrefs.SetFloat(key + ".RX", c.euler.x);
+            PlayerPrefs.SetFloat(key + ".RY", c.euler.y);
+            PlayerPrefs.SetFloat(key + ".RZ", c.euler.z);
+        }
+
+        private void AdjustHand(int direction)
+        {
+            HandCalibration c = GetCalibration(editLeft);
+            if (editRotation)
+                c.euler[calibrationAxis] = Mathf.Clamp(c.euler[calibrationAxis] + direction * 2f, -45f, 45f);
+            else
+                c.position[calibrationAxis] = Mathf.Clamp(c.position[calibrationAxis] + direction * .002f, -.08f, .08f);
+            if (editLeft) leftCalibration = c; else rightCalibration = c;
             SaveSettings();
             Draw();
         }

@@ -11,7 +11,8 @@ namespace OfficeQuest
     public sealed class OfficeBootstrap : MonoBehaviour
     {
         private Transform rig, head, leftHand, rightHand;
-        private HandVisual leftVisual, rightVisual;
+        private Transform leftGrip, rightGrip;
+        private PhysicalHand leftPhysics, rightPhysics;
         private PlayerBodyVisual playerBody;
         private Camera view;
         private CharacterController body;
@@ -122,6 +123,7 @@ namespace OfficeQuest
         private void Awake()
         {
             Trace("Awake begin");
+            Application.onBeforeRender += BeforeRender;
             try
             {
                 InitializeRoom();
@@ -168,10 +170,12 @@ namespace OfficeQuest
             }
             view.cullingMask &= ~((1 << MenuBackdrop.Layer) | (1 << MenuBackdrop.OverlayLayer));
             head.gameObject.AddComponent<AudioListener>();
-            leftHand = MakeHand("Left hand", true);
-            rightHand = MakeHand("Right hand", false);
-            leftVisual = leftHand.GetComponent<HandVisual>();
-            rightVisual = rightHand.GetComponent<HandVisual>();
+            leftPhysics = MakeHand("Left grip target", true, out leftGrip);
+            rightPhysics = MakeHand("Right grip target", false, out rightGrip);
+            leftPhysics.IgnoreOther(rightPhysics);
+            rightPhysics.IgnoreOther(leftPhysics);
+            leftHand = leftPhysics.Wrist;
+            rightHand = rightPhysics.Wrist;
             playerBody = new PlayerBodyVisual(rig);
             pointer = new VrPointer();
             otherPointer = new VrPointer();
@@ -181,6 +185,7 @@ namespace OfficeQuest
                 menu = gameObject.AddComponent<VrMainMenu>();
                 var map = GameObject.Find("Map " + mapNumber + " local geometry");
                 importedMap = map;
+                PhysicsPickup.Install(map);
                 areaVisibility = map != null ? map.GetComponent<MapAreaVisibility>() : null;
                 menu.Initialize(map);
                 var voice = gameObject.AddComponent<AudioSource>();
@@ -234,6 +239,7 @@ namespace OfficeQuest
             foreach (var subsystem in inputSubsystems)
                 if (subsystem.running && subsystem.TrySetTrackingOriginMode(TrackingOriginModeFlags.Floor))
                     floorOrigin = true;
+            if (menu != null) menu.FloorTracking = floorOrigin;
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
             if (menu != null && StanleySelfTest.Requested())
             {
@@ -252,11 +258,14 @@ namespace OfficeQuest
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
             if (selfTesting) return;
 #endif
-            if (loading != null) return;
+            if (loading != null) { SuspendHands(); return; }
+            Pose originBefore = new Pose(rig.position, rig.rotation);
+            bool originTeleport = pendingDestination != null;
             if (pendingLevel != null)
             {
                 string scene = pendingLevel;
                 pendingLevel = null;
+                SuspendHands();
                 loading = SceneManager.LoadSceneAsync(scene, LoadSceneMode.Single);
                 return;
             }
@@ -295,20 +304,8 @@ namespace OfficeQuest
                 var left = InputDevices.GetDeviceAtXRNode(XRNode.LeftHand);
                 var right = InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
                 bool leftTracked = IsGripTracked(left), rightTracked = IsGripTracked(right);
-                leftHand.gameObject.SetActive(leftTracked);
-                rightHand.gameObject.SetActive(rightTracked);
-                if (leftTracked)
-                {
-                    ApplyPose(left, leftHand);
-                    if (menu != null) leftVisual.SetCalibration(menu.HandOffset);
-                    ApplyHandPose(left, leftVisual);
-                }
-                if (rightTracked)
-                {
-                    ApplyPose(right, rightHand);
-                    if (menu != null) rightVisual.SetCalibration(menu.HandOffset);
-                    ApplyHandPose(right, rightVisual);
-                }
+                if (leftTracked) ApplyPose(left, leftGrip);
+                if (rightTracked) ApplyPose(right, rightGrip);
                 left.TryGetFeatureValue(CommonUsages.primary2DAxis, out movement);
                 right.TryGetFeatureValue(CommonUsages.primary2DAxis, out Vector2 turn);
                 turnCooldown -= Time.deltaTime;
@@ -338,22 +335,21 @@ namespace OfficeQuest
                 if (!leftTracked) pointerLeft = false;
                 if (!rightTracked && leftTracked) pointerLeft = true;
                 if (pointerLeft && leftTracked)
-                    aimRay = controllerAim.GetRay(true, rig, leftHand, floorOrigin);
+                    aimRay = controllerAim.GetRay(true, rig, leftGrip, floorOrigin);
                 else if (rightTracked)
-                    aimRay = controllerAim.GetRay(false, rig, rightHand, floorOrigin);
+                    aimRay = controllerAim.GetRay(false, rig, rightGrip, floorOrigin);
                 if (leftTracked && rightTracked)
                 {
                     hasOtherRay = true;
-                    otherRay = pointerLeft ? controllerAim.GetRay(false, rig, rightHand, floorOrigin)
-                        : controllerAim.GetRay(true, rig, leftHand, floorOrigin);
+                    otherRay = pointerLeft ? controllerAim.GetRay(false, rig, rightGrip, floorOrigin)
+                        : controllerAim.GetRay(true, rig, leftGrip, floorOrigin);
                 }
                 previousLeft = lt;
                 previousRight = rt;
             }
             else
             {
-                leftHand.gameObject.SetActive(false);
-                rightHand.gameObject.SetActive(false);
+                SuspendHands();
                 var keys = Keyboard.current;
                 var mouse = Mouse.current;
                 if (keys != null)
@@ -385,7 +381,7 @@ namespace OfficeQuest
             {
                 ending.Tick(Time.unscaledDeltaTime);
                 hud.Hide(); pointer.Hide(); otherPointer.Hide();
-                leftHand.gameObject.SetActive(false); rightHand.gameObject.SetActive(false);
+                SuspendHands();
                 if (interact && ending.Ready) pendingLevel = "Map1VR";
                 return;
             }
@@ -409,8 +405,7 @@ namespace OfficeQuest
                     opening?.SetPaused(true);
                     hud.Hide();
                     view.backgroundColor = new Color(.015f, .025f, .04f);
-                    leftHand.gameObject.SetActive(false);
-                    rightHand.gameObject.SetActive(false);
+                    SuspendHands();
                     Ray menuRay = aimRay;
                     if (!xr && Mouse.current != null)
                         menuRay = view.ScreenPointToRay(Mouse.current.position.ReadValue());
@@ -435,7 +430,7 @@ namespace OfficeQuest
                     opening.Begin(head);
                 }
                 opening.Tick(Time.unscaledDeltaTime, interact);
-                if (!opening.Ready) return;
+                if (!opening.Ready) { SuspendHands(); return; }
                 if (opening.Finished && importedMap != null && !importedMap.activeSelf)
                     importedMap.SetActive(true);
             }
@@ -449,8 +444,7 @@ namespace OfficeQuest
             if (opening != null && !opening.Finished)
             {
                 if (importedMap != null && importedMap.activeSelf) importedMap.SetActive(false);
-                leftHand.gameObject.SetActive(false);
-                rightHand.gameObject.SetActive(false);
+                SuspendHands();
                 portals?.ResetTracking();
                 narrative?.Tick(head.position, Time.unscaledDeltaTime);
                 hud.SetSubtitle(menu == null || menu.Subtitles ? narrative?.Caption : "");
@@ -476,22 +470,56 @@ namespace OfficeQuest
             }
             body.Move(motion + Vector3.down * (0.4f * Time.deltaTime));
             portals?.Traverse(rig, head, body, Time.unscaledDeltaTime);
+            if (xr)
+            {
+                Pose originAfter = new Pose(rig.position, rig.rotation);
+                float displacement = Vector3.Distance(originBefore.position, originAfter.position);
+                if (originTeleport || displacement > .5f || Quaternion.Angle(originBefore.rotation, originAfter.rotation) > 5f)
+                {
+                    bool teleport = originTeleport || displacement > 1.5f;
+                    leftPhysics.Rebase(originBefore, originAfter, teleport);
+                    rightPhysics.Rebase(originBefore, originAfter, teleport);
+                }
+                playerBody.Prepare(head, leftHand, rightHand, Time.unscaledDeltaTime,
+                    menu != null ? menu.AvatarScale : 1f);
+                UpdatePhysicalHand(InputDevices.GetDeviceAtXRNode(XRNode.LeftHand), leftGrip, leftPhysics, true);
+                UpdatePhysicalHand(InputDevices.GetDeviceAtXRNode(XRNode.RightHand), rightGrip, rightPhysics, false);
+                if (pointerLeft && leftPhysics.Tracked)
+                    aimRay = controllerAim.GetRay(true, rig, leftGrip, floorOrigin);
+                else if (rightPhysics.Tracked)
+                    aimRay = controllerAim.GetRay(false, rig, rightGrip, floorOrigin);
+                if (hasOtherRay)
+                    otherRay = pointerLeft ? controllerAim.GetRay(false, rig, rightGrip, floorOrigin)
+                        : controllerAim.GetRay(true, rig, leftGrip, floorOrigin);
+            }
             areaVisibility?.UpdateVisible(head.position, portals);
             focused = null;
-            if (Physics.Raycast(aimRay, out RaycastHit hit, 5f, ~0, QueryTriggerInteraction.Ignore))
+            Vector3 actionPoint = aimRay.origin;
+            if (Physics.Raycast(aimRay, out RaycastHit hit, 5f, HandAnatomy.RayMask, QueryTriggerInteraction.Ignore))
             {
                 focused = hit.collider.GetComponentInParent<OfficeAction>();
+                actionPoint = hit.point;
+            }
+            if (xr && interact)
+            {
+                var activeHand = pointerLeft ? leftPhysics : rightPhysics;
+                if (activeHand.Tracked)
+                {
+                    var nearby = activeHand.NearbyAction(out Vector3 nearPoint);
+                    if (nearby != null) { focused = nearby; actionPoint = nearPoint; }
+                }
             }
             if (focused != null && (xr || Cursor.lockState == CursorLockMode.Locked))
-                pointer.Show(aimRay, hit.point, xr);
+                pointer.Show(aimRay, actionPoint, xr);
             else pointer.Hide();
-            if (hasOtherRay && Physics.Raycast(otherRay, out RaycastHit otherHit, 5f, ~0, QueryTriggerInteraction.Ignore)
+            if (hasOtherRay && Physics.Raycast(otherRay, out RaycastHit otherHit, 5f, HandAnatomy.RayMask, QueryTriggerInteraction.Ignore)
                 && otherHit.collider.GetComponentInParent<OfficeAction>() != null)
                 otherPointer.Show(otherRay, otherHit.point, true);
             else otherPointer.Hide();
             if (interact && focused != null)
             {
                 audioSource.PlayOneShot(clickSound, 0.3f);
+                if (xr) (pointerLeft ? leftPhysics : rightPhysics).InteractionFeedback();
                 focused.InvokeAction();
             }
             if (narrative != null)
@@ -528,6 +556,9 @@ namespace OfficeQuest
             openingNotified = false;
             narrative?.Reset();
             mapLogic?.Reset();
+            if (importedMap != null)
+                foreach (var pickup in importedMap.GetComponentsInChildren<PhysicsPickup>(true)) pickup.ResetPickup();
+            SuspendHands();
             walkGuard?.Reset();
             if (mapLogic == null && importedMap != null)
                 foreach (var door in importedMap.GetComponentsInChildren<ImportedHingedDoor>(true))
@@ -551,7 +582,7 @@ namespace OfficeQuest
             if (selfTesting) return;
 #endif
             if (playerBody != null && head != null)
-                playerBody.Tick(head, leftHand, leftVisual, rightHand, rightVisual, Time.unscaledDeltaTime);
+                playerBody.Tick(head, leftHand, rightHand, Time.unscaledDeltaTime);
             if (menu != null && !menu.IsOpen && (opening == null || opening.Finished))
                 portals?.Render();
         }
@@ -583,6 +614,7 @@ namespace OfficeQuest
 
         private void OnDestroy()
         {
+            Application.onBeforeRender -= BeforeRender;
             if (menu != null) menu.RestartRequested -= RestartLevel;
             opening?.Dispose();
             if (narrative != null) narrative.SceneFinished -= OnEndingScene;
@@ -613,12 +645,15 @@ namespace OfficeQuest
                 target.localRotation = rot;
         }
 
-        private static void ApplyHandPose(UnityEngine.XR.InputDevice device, HandVisual visual)
+        private void UpdatePhysicalHand(UnityEngine.XR.InputDevice device, Transform grip,
+            PhysicalHand hand, bool left)
         {
-            if (!device.TryGetFeatureValue(CommonUsages.grip, out float grip))
+            bool valid = IsGripTracked(device);
+            if (!valid) { hand.Suspend(); return; }
+            if (!device.TryGetFeatureValue(CommonUsages.grip, out float gripValue))
             {
                 device.TryGetFeatureValue(CommonUsages.gripButton, out bool pressed);
-                grip = pressed ? 1f : 0f;
+                gripValue = pressed ? 1f : 0f;
             }
             if (!device.TryGetFeatureValue(CommonUsages.trigger, out float trigger))
             {
@@ -627,7 +662,37 @@ namespace OfficeQuest
             }
             device.TryGetFeatureValue(CommonUsages.primaryTouch, out bool primary);
             device.TryGetFeatureValue(CommonUsages.secondaryTouch, out bool secondary);
-            visual.SetPose(grip, trigger, primary || secondary);
+            hand.SetTracking(true, new Pose(grip.position, grip.rotation),
+                menu != null ? menu.GetCalibration(left) : default,
+                gripValue, trigger, primary || secondary, playerBody.Shoulder(head, left), playerBody.Reach);
+        }
+
+        private void BeforeRender()
+        {
+            if (rig == null || head == null || playerBody == null) return;
+            var hmd = InputDevices.GetDeviceAtXRNode(XRNode.Head);
+            if (!XRSettings.isDeviceActive || !hmd.isValid) return;
+            ApplyPose(hmd, head);
+            SampleHandBeforeRender(XRNode.LeftHand, leftPhysics, true);
+            SampleHandBeforeRender(XRNode.RightHand, rightPhysics, false);
+        }
+
+        private void SampleHandBeforeRender(XRNode node, PhysicalHand hand, bool left)
+        {
+            if (hand == null || !hand.Tracked) return;
+            var device = InputDevices.GetDeviceAtXRNode(node);
+            if (!IsGripTracked(device) ||
+                !device.TryGetFeatureValue(CommonUsages.devicePosition, out Vector3 position) ||
+                !device.TryGetFeatureValue(CommonUsages.deviceRotation, out Quaternion rotation)) return;
+            if (!floorOrigin) position += Vector3.up * EyeHeight;
+            hand.SampleBeforeRender(new Pose(rig.TransformPoint(position), rig.rotation * rotation),
+                menu != null ? menu.GetCalibration(left) : default, playerBody.Shoulder(head, left), playerBody.Reach);
+        }
+
+        private void SuspendHands()
+        {
+            leftPhysics?.Suspend();
+            rightPhysics?.Suspend();
         }
 
         private void TurnAroundHead(float degrees)
@@ -654,11 +719,12 @@ namespace OfficeQuest
             return clip;
         }
 
-        private Transform MakeHand(string name, bool left)
+        private PhysicalHand MakeHand(string name, bool left, out Transform grip)
         {
-            var hand = new GameObject(name).transform;
-            hand.SetParent(rig, false);
-            hand.gameObject.AddComponent<HandVisual>().Initialize(left);
+            grip = new GameObject(name).transform;
+            grip.SetParent(rig, false);
+            var hand = grip.gameObject.AddComponent<PhysicalHand>();
+            hand.Initialize(left, body);
             return hand;
         }
 

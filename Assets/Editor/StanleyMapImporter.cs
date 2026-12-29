@@ -539,9 +539,11 @@ public static class StanleyMapImporter
 
     public static void ValidateAndBuild()
     {
+        HandSystemTest.Run();
         NarrativeTest.Run();
         MapLogicTest.Run();
         StoryRouteTest.Run();
+        HandSystemTest.ValidateScenes();
         EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
         StanleyQuestBuild.BuildStanleyQuestAndroid();
     }

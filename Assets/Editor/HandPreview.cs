@@ -20,8 +20,8 @@ public static class HandPreview
         var left = new GameObject("Left grip").transform;
         var right = new GameObject("Right grip").transform;
         left.SetParent(rig, false); right.SetParent(rig, false);
-        var lv = left.gameObject.AddComponent<HandVisual>(); lv.Initialize(true);
-        var rv = right.gameObject.AddComponent<HandVisual>(); rv.Initialize(false);
+        var lv = left.gameObject.AddComponent<HandVisual>(); lv.Initialize(true); lv.SetWristFrame(true);
+        var rv = right.gameObject.AddComponent<HandVisual>(); rv.Initialize(false); rv.SetWristFrame(false);
         var body = new PlayerBodyVisual(rig);
         var camera = new GameObject("Preview camera").AddComponent<Camera>();
         camera.enabled = false; camera.stereoTargetEye = StereoTargetEyeMask.None;
@@ -37,9 +37,13 @@ public static class HandPreview
         for (int p = 0; p < poses.Length; p++)
         {
             Vector3 v = poses[p];
-            right.position = head.position + v; left.position = head.position + new Vector3(-v.x, v.y, v.z);
-            right.rotation = Quaternion.Euler(20, 12, 0); left.rotation = Quaternion.Euler(20, -12, 0);
-            body.Tick(head, left, lv, right, rv, 1f / 72);
+            Pose rw = HandAnatomy.WristPose(new Pose(head.position + v, Quaternion.Euler(20, 12, 0)), default, false);
+            Pose lw = HandAnatomy.WristPose(new Pose(head.position + new Vector3(-v.x, v.y, v.z),
+                Quaternion.Euler(20, -12, 0)), default, true);
+            right.SetPositionAndRotation(rw.position, rw.rotation);
+            left.SetPositionAndRotation(lw.position, lw.rotation);
+            body.Prepare(head, left, right, 1f / 72, 1f);
+            body.Tick(head, left, right, 1f / 72);
             camera.transform.SetPositionAndRotation(head.position, head.rotation);
             Save(camera, target, Path.Combine(folder, "ArmsPose-" + p + ".png"));
             if (p == 1)
@@ -74,8 +78,12 @@ public static class HandPreview
         var right = new GameObject("Right grip");
         left.transform.SetPositionAndRotation(new Vector3(-.20f, -.16f, .49f), Quaternion.Euler(20, -12, 0));
         right.transform.SetPositionAndRotation(new Vector3(.20f, -.16f, .49f), Quaternion.Euler(20, 12, 0));
-        left.AddComponent<HandVisual>().Initialize(true);
-        right.AddComponent<HandVisual>().Initialize(false);
+        var l = left.AddComponent<HandVisual>(); l.Initialize(true); l.SetWristFrame(true);
+        var r = right.AddComponent<HandVisual>(); r.Initialize(false); r.SetWristFrame(false);
+        Pose lw = HandAnatomy.WristPose(new Pose(left.transform.position, left.transform.rotation), default, true);
+        Pose rw = HandAnatomy.WristPose(new Pose(right.transform.position, right.transform.rotation), default, false);
+        left.transform.SetPositionAndRotation(lw.position, lw.rotation);
+        right.transform.SetPositionAndRotation(rw.position, rw.rotation);
         var target = new RenderTexture(1024, 576, 24);
         camera.targetTexture = target;
         string folder = Path.GetFullPath("Builds/Previews");

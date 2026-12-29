@@ -5,7 +5,7 @@ using UnityEngine.Rendering;
 
 namespace OfficeQuest
 {
-    // The root follows the OpenXR device grip pose. Geometry is in that frame.
+    // The root is the physical wrist. Mesh vertices remain in the baker's grip frame.
     public sealed class HandVisual : MonoBehaviour
     {
         private static Mesh rightMesh, leftMesh;
@@ -13,12 +13,7 @@ namespace OfficeQuest
         private Transform model;
         private SkinnedMeshRenderer rendererHand;
         private bool isLeft;
-        private Vector3 calibration;
         private float gripPose = .30f, triggerPose, thumbPose;
-
-        // End of the cuff in the tracked grip's local space.
-        public Vector3 SleeveEndLocal => (model != null ? model.localPosition : Vector3.zero) +
-            new Vector3(isLeft ? -.021f : .021f, 0, 0) + new Vector3(0, .35f, .93675f) * -.086f;
 
         public void Initialize(bool left)
         {
@@ -42,11 +37,12 @@ namespace OfficeQuest
             SleeveVisual.Attach(model, left);
         }
 
-        public void SetCalibration(Vector3 offset)
+        public void SetWristFrame(bool left)
         {
-            if (model == null || calibration == offset) return;
-            calibration = offset;
-            model.localPosition = new Vector3(isLeft ? -offset.x : offset.x, offset.y, offset.z);
+            if (model == null) return;
+            Quaternion inverse = Quaternion.Inverse(HandAnatomy.GripToWristRotation);
+            model.localPosition = inverse * -HandAnatomy.WristInGrip(left);
+            model.localRotation = inverse * HandAnatomy.BakedToGrip;
         }
 
         public void SetPose(float grip, float trigger, bool thumbTouched)
