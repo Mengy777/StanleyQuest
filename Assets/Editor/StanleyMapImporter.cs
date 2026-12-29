@@ -193,6 +193,8 @@ public static class StanleyMapImporter
         if (AssetDatabase.LoadAssetAtPath<Mesh>(bankPath) != null)
             AssetDatabase.DeleteAsset(bankPath);
         var meshes = new Mesh[data.meshes.Length];
+        var worldMeshes = new HashSet<int>(data.nodes.Where(n => n.name == "static world geo" && n.mesh >= 0)
+            .Select(n => n.mesh));
         int removedTriangles = 0;
         using (var stream = File.OpenRead(rootPath + "/meshes.bytes"))
         using (var reader = new BinaryReader(stream))
@@ -206,6 +208,7 @@ public static class StanleyMapImporter
                 var vertices = new Vector3[spec.vertexCount];
                 for (int n = 0; n < vertices.Length; n++)
                     vertices[n] = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+                if (!menu && worldMeshes.Contains(i)) WeldWorldSeams(vertices);
                 mesh.vertices = vertices;
                 if (spec.normals)
                 {
@@ -359,8 +362,9 @@ public static class StanleyMapImporter
                 obj.SetActive(false);
                 continue;
             }
+            bool worldSurface = node.name == "static world geo";
             bool toolSurface = node.materials != null && node.materials.Length > 0 && node.materials.All(index =>
-                index >= 0 && index < data.materials.Length && IsHiddenSurfaceMaterial(data.materials[index].name));
+                index >= 0 && index < data.materials.Length && IsHiddenSurfaceMaterial(data.materials[index].name, worldSurface));
             if (node.mesh >= 0 && !toolSurface)
             {
                 obj.AddComponent<MeshFilter>().sharedMesh = meshes[node.mesh];
@@ -370,7 +374,7 @@ public static class StanleyMapImporter
                 {
                     int index = node.materials != null && n < node.materials.Length ? node.materials[n] : -1;
                     assigned[n] = index >= 0 && index < materials.Length
-                        ? (IsHiddenSurfaceMaterial(data.materials[index].name) ? invisible : materials[index]) : fallback;
+                        ? (IsHiddenSurfaceMaterial(data.materials[index].name, worldSurface) ? invisible : materials[index]) : fallback;
                 }
                 renderer.sharedMaterials = assigned;
                 renderer.shadowCastingMode = ShadowCastingMode.Off;
@@ -457,12 +461,28 @@ public static class StanleyMapImporter
         return root;
     }
 
-    private static bool IsHiddenSurfaceMaterial(string name)
+    private static bool IsHiddenSurfaceMaterial(string name, bool worldSurface = false)
     {
         return name.StartsWith("tools", StringComparison.OrdinalIgnoreCase)
-            || name.StartsWith("dev_measure", StringComparison.OrdinalIgnoreCase)
+            || (!worldSurface && name.StartsWith("dev_measure", StringComparison.OrdinalIgnoreCase))
             || string.Equals(name, "probegrad_white", StringComparison.OrdinalIgnoreCase)
             || string.Equals(name, "buttonhevscr_mat", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // UV and lightmap seams often duplicate a position. Match nearly identical
+    // world vertices while keeping their separate UVs and normals.
+    private static void WeldWorldSeams(Vector3[] vertices)
+    {
+        const float cell = .00005f;
+        var positions = new Dictionary<Vector3Int, Vector3>();
+        for (int i = 0; i < vertices.Length; i++)
+        {
+            Vector3 v = vertices[i];
+            var key = new Vector3Int(Mathf.RoundToInt(v.x / cell), Mathf.RoundToInt(v.y / cell),
+                Mathf.RoundToInt(v.z / cell));
+            if (positions.TryGetValue(key, out Vector3 representative)) vertices[i] = representative;
+            else positions.Add(key, v);
+        }
     }
 
     // Source meshes contain collapsed faces along some floor and wall seams.
@@ -539,6 +559,7 @@ public static class StanleyMapImporter
 
     public static void ValidateAndBuild()
     {
+        StanleyUpdateTest.Run();
         HandSystemTest.Run();
         NarrativeTest.Run();
         MapLogicTest.Run();

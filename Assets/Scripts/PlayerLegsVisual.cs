@@ -59,6 +59,20 @@ namespace OfficeQuest
             return part;
         }
 
+        public void SetRendered(bool value)
+        {
+            foreach (var renderer in root.GetComponentsInChildren<Renderer>(true)) renderer.enabled = value;
+        }
+
+        public void GetPose(bool isLeft, out Vector3 hip, out Vector3 knee, out Vector3 ankle, out Quaternion foot)
+        {
+            Leg leg = isLeft ? left : right;
+            hip = leg.upper.position; knee = leg.lower.position;
+            ankle = leg.planted + Vector3.up * (.075f * lastScale); foot = leg.facing;
+        }
+
+        private float lastScale = 1f;
+
         public void SetVisible(bool visible)
         {
             if (root.gameObject.activeSelf == visible) return;
@@ -68,7 +82,8 @@ namespace OfficeQuest
 
         public void Tick(Transform torso, float dt, float scale)
         {
-            Vector3 hip = torso.TransformPoint(new Vector3(0, -.89f, -.045f));
+            lastScale = scale;
+            Vector3 hip = torso.TransformPoint(new Vector3(0, -.72f, .032f));
             Quaternion facing = Quaternion.LookRotation(
                 Vector3.ProjectOnPlane(torso.forward, Vector3.up).normalized, Vector3.up);
             if (!initialized || Time.unscaledTime >= nextGroundSample)

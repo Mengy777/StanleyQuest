@@ -14,6 +14,8 @@ Shader "OfficeQuest/MapSurface"
         [HideInInspector] _DstBlend ("Destination blend", Float) = 0
         [HideInInspector] _ZWrite ("Depth write", Float) = 1
         [HideInInspector] _Cull ("Culling", Float) = 2
+        [HideInInspector] _OffsetFactor ("Depth offset factor", Float) = 0
+        [HideInInspector] _OffsetUnits ("Depth offset units", Float) = 0
     }
     SubShader
     {
@@ -21,6 +23,7 @@ Shader "OfficeQuest/MapSurface"
         Blend [_SrcBlend] [_DstBlend]
         ZWrite [_ZWrite]
         Cull [_Cull]
+        Offset [_OffsetFactor], [_OffsetUnits]
         Pass
         {
             CGPROGRAM

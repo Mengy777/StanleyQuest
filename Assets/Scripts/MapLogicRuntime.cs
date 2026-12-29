@@ -41,6 +41,8 @@ namespace OfficeQuest
         private readonly System.Random random = new System.Random(427);
         private float time;
         private bool begun, suppressFirst, draining;
+        private BossKeypad bossKeypad;
+        private State bossCorrect, bossWrong;
         public int EntityCount => states.Count;
         public int FiredTriggers { get; private set; }
         public event Action<string> LevelChangeRequested;
@@ -108,6 +110,15 @@ namespace OfficeQuest
                     node => states.TryGetValue(node, out var s) && s.spec.kind == "path" ? s.spec : null,
                     name => states.Values.FirstOrDefault(s => s.spec.kind == "path" && s.spec.name == name)?.spec.node ?? -1);
             }
+            var key = states.Values.FirstOrDefault(s => s.spec.kind == "button" &&
+                s.transform.parent != null && s.transform.parent.name == "keypad" &&
+                s.spec.name.Length == 3 && s.spec.name.StartsWith("kb", StringComparison.Ordinal));
+            if (key != null)
+            {
+                bossKeypad = new BossKeypad(key.transform.parent);
+                bossCorrect = states.Values.FirstOrDefault(s => s.spec.name == "bossofficekeypadcorrect");
+                bossWrong = states.Values.FirstOrDefault(s => s.spec.name == "narratorbosswrong");
+            }
             if (narrative != null) narrative.SceneFinished += OnSceneFinished;
             Reset();
         }
@@ -115,6 +126,7 @@ namespace OfficeQuest
         public void Reset()
         {
             begun = false; suppressFirst = false; time = 0; FiredTriggers = 0;
+            bossKeypad?.Reset();
             deliveries.Clear(); firedLinks.Clear();
             foreach (var state in states.Values)
             {
@@ -158,6 +170,7 @@ namespace OfficeQuest
         {
             if (!begun) return;
             time += Mathf.Max(0, dt);
+            bossKeypad?.Tick(time);
             Vector3 point = headPosition - Vector3.up * .65f;
             foreach (var state in states.Values)
             {
@@ -180,6 +193,14 @@ namespace OfficeQuest
                     FiredTriggers++;
                     if (state.spec.kind == "trigger")
                     {
+                        // The source enables one of four mutually exclusive boss
+                        // introductions through its game manager. Select the first
+                        // visit here; the other variants remain disabled.
+                        var bossIntro = (state.spec.links ?? Array.Empty<MapLogicData.Link>())
+                            .Select(link => states.TryGetValue(link.target, out var target) ? target : null)
+                            .FirstOrDefault(target => target != null && target.spec.name == "bossenter1");
+                        if (bossIntro != null && (bossKeypad == null || !bossKeypad.Solved))
+                            bossIntro.enabled = true;
                         Emit(state.spec.node, 1); // OnStartTouch
                         Emit(state.spec.node, 0); // OnTrigger
                     }
@@ -236,6 +257,25 @@ namespace OfficeQuest
         {
             if (!begun || !states.TryGetValue(node, out var state) || state.spec.kind != "button" ||
                 !state.enabled || state.locked || state.fired) return;
+            if (bossKeypad != null && state.transform.parent != null &&
+                state.transform.parent.name == "keypad" && state.spec.name.Length == 3 &&
+                state.spec.name.StartsWith("kb", StringComparison.Ordinal) &&
+                int.TryParse(state.spec.name.Substring(2), out int digit))
+            {
+                int result = bossKeypad.Press(digit, time);
+                if (result < 0 && bossWrong != null)
+                    narrative?.PlayPriorityScene(bossWrong.spec.node, bossWrong.spec.cues);
+                if (result > 0 && bossCorrect != null)
+                {
+                    // The source relay is initially disabled until the introduction
+                    // finishes. A valid code must also work when entered early.
+                    deliveries.RemoveAll(d => d.target.spec.name.StartsWith("boss", StringComparison.OrdinalIgnoreCase)
+                        || d.target.spec.name.StartsWith("narratorboss", StringComparison.OrdinalIgnoreCase));
+                    SendInput(bossCorrect.spec.node, 12);
+                    SendInput(bossCorrect.spec.node, 0);
+                }
+                return;
+            }
             Emit(node, 3);
             if (state.spec.resetDelay != 0)
             {
@@ -318,6 +358,9 @@ namespace OfficeQuest
         {
             var s = d.target;
             int input = d.input;
+            // These panels uncover the passage by moving away from it.
+            if (input == 7 && (s.spec.name == "bossofficedoor" || s.spec.name == "bossofficedoor2"))
+                input = 6;
             s.train?.Input(input, d.parameter);
             if (s.mover != null)
             {
@@ -361,7 +404,9 @@ namespace OfficeQuest
                     if (input == 0 || input == 1)
                     {
                         Emit(s.spec.node, 33);
-                        narrative?.PlayScene(s.spec.node, s.spec.cues);
+                        if (s.spec.name.StartsWith("narratorboss", StringComparison.OrdinalIgnoreCase))
+                            narrative?.PlayPriorityScene(s.spec.node, s.spec.cues);
+                        else narrative?.PlayScene(s.spec.node, s.spec.cues);
                     }
                     break;
                 case "button":

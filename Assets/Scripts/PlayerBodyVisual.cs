@@ -10,6 +10,8 @@ namespace OfficeQuest
         private readonly Transform space, torso;
         private readonly Arm left, right;
         private readonly PlayerLegsVisual legs;
+        private readonly StanleyAvatar avatar;
+        public bool UsesOriginalModel => avatar != null;
         private float yaw, scale = 1f;
         private Vector3 lean;
         private bool initialized;
@@ -19,6 +21,7 @@ namespace OfficeQuest
         public PlayerBodyVisual(Transform rig)
         {
             space = rig;
+            avatar = StanleyAvatar.Create();
             torso = new GameObject("Suit torso").transform;
             torso.SetParent(rig, false);
             torsoMesh = MakeTorso();
@@ -28,6 +31,7 @@ namespace OfficeQuest
             left = new Arm(rig, true);
             right = new Arm(rig, false);
             legs = new PlayerLegsVisual(rig);
+            if (avatar != null) legs.SetRendered(false);
             torso.gameObject.SetActive(false);
         }
 
@@ -79,7 +83,8 @@ namespace OfficeQuest
         {
             bool l = leftHand.gameObject.activeInHierarchy;
             bool r = rightHand.gameObject.activeInHierarchy;
-            torso.gameObject.SetActive(l || r);
+            torso.gameObject.SetActive((l || r) && avatar == null);
+            avatar?.SetVisible(l || r);
             legs.SetVisible(l || r);
             if (!l && !r)
             {
@@ -89,15 +94,26 @@ namespace OfficeQuest
                 return;
             }
             Quaternion rot = Quaternion.Euler(0, yaw, 0);
+            avatar?.Begin(torso, scale);
             UpdateArm(left, l, true, head, rot, leftHand, dt);
             UpdateArm(right, r, false, head, rot, rightHand, dt);
             legs.Tick(torso, dt, scale);
+            if (avatar != null)
+            {
+                if (l) avatar.Arm(true, space.TransformPoint(left.LastShoulder), space.TransformPoint(left.LastElbow), leftHand);
+                else avatar.RestArm(true);
+                if (r) avatar.Arm(false, space.TransformPoint(right.LastShoulder), space.TransformPoint(right.LastElbow), rightHand);
+                else avatar.RestArm(false);
+                legs.GetPose(true, out var lh, out var lk, out var la, out var lf);
+                legs.GetPose(false, out var rh, out var rk, out var ra, out var rf);
+                avatar.Leg(true, lh, lk, la, lf); avatar.Leg(false, rh, rk, ra, rf);
+            }
         }
 
         private void UpdateArm(Arm arm, bool visible, bool isLeft, Transform head,
             Quaternion bodyRotation, Transform hand, float dt)
         {
-            arm.Visible(visible);
+            arm.Visible(visible && avatar == null);
             if (!visible) return;
             float side = isLeft ? -1f : 1f;
             Vector3 shoulder = space.InverseTransformPoint(Shoulder(head, isLeft));
@@ -109,7 +125,7 @@ namespace OfficeQuest
 
         public void Dispose()
         {
-            left.Dispose(); right.Dispose(); legs.Dispose();
+            left.Dispose(); right.Dispose(); legs.Dispose(); avatar?.Dispose();
             if (torso != null) DestroyObject(torso.gameObject);
             DestroyObject(torsoMesh); DestroyObject(shirtMesh);
         }
@@ -209,6 +225,8 @@ namespace OfficeQuest
             private Vector3 previousPole;
             private bool hasPole;
             private readonly float side;
+            public Vector3 LastShoulder { get; private set; }
+            public Vector3 LastElbow { get; private set; }
 
             public Arm(Transform parent, bool left)
             {
@@ -285,6 +303,8 @@ namespace OfficeQuest
                 }
                 previousPole = projected; hasPole = true;
                 Vector3 elbow = shoulder + dir * along + projected * height;
+                LastShoulder = shoulder; LastElbow = elbow;
+                if (!obj.activeSelf) return;
                 Vector3 upperDir = (elbow - shoulder).normalized, lowerDir = (wrist - elbow).normalized;
                 Vector3 elbowDir = (upperDir + lowerDir).normalized;
                 if (elbowDir.sqrMagnitude < .1f) elbowDir = lowerDir;

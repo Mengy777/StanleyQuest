@@ -14,6 +14,13 @@ namespace OfficeQuest
         private SkinnedMeshRenderer rendererHand;
         private bool isLeft;
         private float gripPose = .30f, triggerPose, thumbPose;
+        public float GripPose => gripPose;
+        public float TriggerPose => triggerPose;
+        public float ThumbPose => thumbPose;
+        public void SetEmbodied(bool embodied)
+        {
+            if (model != null) model.gameObject.SetActive(!embodied);
+        }
 
         public void Initialize(bool left)
         {

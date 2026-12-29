@@ -23,6 +23,7 @@ namespace OfficeQuest
         private OfficePortals portals;
         private MapAreaVisibility areaVisibility;
         private MapLogicRuntime mapLogic;
+        private MapSurfaceRepair surfaceRepair;
         private MapWalkGuard walkGuard;
         private bool openingNotified;
         private GameObject importedMap;
@@ -177,6 +178,8 @@ namespace OfficeQuest
             leftHand = leftPhysics.Wrist;
             rightHand = rightPhysics.Wrist;
             playerBody = new PlayerBodyVisual(rig);
+            leftPhysics.SetEmbodied(playerBody.UsesOriginalModel);
+            rightPhysics.SetEmbodied(playerBody.UsesOriginalModel);
             pointer = new VrPointer();
             otherPointer = new VrPointer();
             hud = new VrHud(head);
@@ -185,6 +188,7 @@ namespace OfficeQuest
                 menu = gameObject.AddComponent<VrMainMenu>();
                 var map = GameObject.Find("Map " + mapNumber + " local geometry");
                 importedMap = map;
+                surfaceRepair = new MapSurfaceRepair(map);
                 PhysicsPickup.Install(map);
                 areaVisibility = map != null ? map.GetComponent<MapAreaVisibility>() : null;
                 menu.Initialize(map);
@@ -625,6 +629,7 @@ namespace OfficeQuest
                 Destroy(freedomSky);
             }
             mapLogic?.Dispose();
+            surfaceRepair?.Dispose();
             portals?.Dispose();
             playerBody?.Dispose();
         }

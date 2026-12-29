@@ -35,6 +35,7 @@ namespace OfficeQuest
         public Collider[] Shapes => shapes;
         public bool IsLeft => left;
         public PhysicsPickup Held => held;
+        public void SetEmbodied(bool value) => visual?.SetEmbodied(value);
 
         public void Initialize(bool isLeft, CharacterController player)
         {

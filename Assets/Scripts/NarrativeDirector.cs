@@ -287,6 +287,17 @@ namespace OfficeQuest
             else queue.Enqueue(new QueuedLine { cue = cue });
         }
 
+        // A story beat takes over the voice channel immediately. Interrupted
+        // scenes are cancelled without firing their completion outputs.
+        public void PlayPriorityScene(int owner, string[] cues)
+        {
+            queue.Clear(); sceneCounts.Clear(); pending.Clear();
+            currentOwner = -1; remaining = elapsed = 0; currentLine = null;
+            ActiveCue = Caption = "";
+            if (voice != null && Application.isPlaying) { voice.Stop(); voice.clip = null; }
+            PlayScene(owner, cues);
+        }
+
         public void PlayScene(int owner, string[] cues)
         {
             StopScene(owner);
