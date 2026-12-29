@@ -1,5 +1,11 @@
 # StanleyQuest
 
+## Создатель
+
+Telegram — [@BudanovPrime](https://t.me/BudanovPrime).
+
+Соавтор — [@MaxMEF](https://t.me/MaxMEF).
+
 **Неофициальный VR-порт The Stanley Parable: Ultra Deluxe для Meta Quest 3 и Quest 3S.**
 
 **Готовность полного порта — примерно 22%.**
@@ -126,11 +132,5 @@ python Tools/export_map_logic.py --data "GAME_DATA" --unity-data "UNITY_DATA" --
 В Unity выполните `StanleyMapImporter.ImportStoryMaps`. Проверка маршрута запускается через `StoryRouteTest.Run`. Android-сборка включает все три сцены.
 
 Параметр `--areas` выбирает области карты. Без него экспортируются области 1 и 2. Параметр `--root-names` выбирает дополнительные области по полному имени, когда номера совпадают. Импорт создаёт локальные файлы в игнорируемой Git папке. Экспортёр карты не переносит аудио и игровые скрипты.
-
-## Создатель
-
-Telegram — [@BudanovPrime](https://t.me/BudanovPrime).
-
-Соавтор — [@MaxMEF](https://t.me/MaxMEF).
 
 Предложения и сообщения об ошибках можно оставлять в разделе Issues.
