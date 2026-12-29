@@ -15,6 +15,8 @@ namespace OfficeQuest
         private Vector3 originalPosition;
         private Quaternion originalRotation = Quaternion.identity;
         private Camera roomViewer;
+        private Vector3 roomScale;
+        private bool roomPlaced;
         public Texture DisplayTexture { get; private set; }
         private static MenuBackdrop shared;
 
@@ -139,6 +141,12 @@ namespace OfficeQuest
             gameObject.SetActive(true);
             // Capture the monitor once, then keep the room and screen in stereo.
             if (DisplayTexture == null) Show(true);
+            if (!roomPlaced)
+            {
+                roomScale = transform.localScale;
+                roomPlaced = true;
+            }
+            transform.localScale = roomScale * 1.65f;
             Vector3 sourcePosition = capture.transform.localPosition;
             Vector3 sourceForward = Vector3.ProjectOnPlane(
                 transform.InverseTransformDirection(capture.transform.forward), Vector3.up).normalized;
@@ -161,6 +169,8 @@ namespace OfficeQuest
             roomViewer = null;
             gameObject.SetActive(false);
             transform.SetPositionAndRotation(originalPosition, originalRotation);
+            if (roomPlaced) transform.localScale = roomScale;
+            roomPlaced = false;
         }
 
         private void OnDestroy()

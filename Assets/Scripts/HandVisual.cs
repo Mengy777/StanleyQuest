@@ -9,8 +9,8 @@ namespace OfficeQuest
     public sealed class HandVisual : MonoBehaviour
     {
         private static Mesh rightMesh, leftMesh;
-        private static Material skin;
-        private Transform model;
+        private static Material skin, nail;
+        private Transform model, sleeves;
         private SkinnedMeshRenderer rendererHand;
         private bool isLeft;
         private float gripPose = .30f, triggerPose, thumbPose;
@@ -19,7 +19,7 @@ namespace OfficeQuest
         public float ThumbPose => thumbPose;
         public void SetEmbodied(bool embodied)
         {
-            if (model != null) model.gameObject.SetActive(!embodied);
+            if (sleeves != null) sleeves.gameObject.SetActive(!embodied);
         }
 
         public void Initialize(bool left)
@@ -31,17 +31,21 @@ namespace OfficeQuest
                 skin = new Material(Resources.Load<Shader>("HandSkin")) { name = "Quest hand skin" };
                 skin.SetTexture("_MainTex", Resources.Load<Texture2D>("Hands/GripColor"));
                 skin.SetTexture("_BumpMap", Resources.Load<Texture2D>("Hands/GripNormal"));
+                nail = new Material(Resources.Load<Shader>("HandSkin")) { name = "Natural fingernails" };
+                nail.SetColor("_Tint", new Color(.69f, .43f, .36f));
+                nail.SetFloat("_Smoothness", .42f);
             }
             model = new GameObject(left ? "Left hand anatomy" : "Right hand anatomy").transform;
             model.SetParent(transform, false);
             rendererHand = model.gameObject.AddComponent<SkinnedMeshRenderer>();
             rendererHand.sharedMesh = left ? leftMesh : rightMesh;
-            rendererHand.sharedMaterial = skin;
+            rendererHand.sharedMaterials = new[] { skin, nail };
             rendererHand.localBounds = new Bounds(Vector3.zero, Vector3.one * .65f);
             rendererHand.shadowCastingMode = ShadowCastingMode.Off;
             rendererHand.receiveShadows = false;
-            rendererHand.SetBlendShapeWeight(0, gripPose * 100f);
-            SleeveVisual.Attach(model, left);
+            sleeves = new GameObject("Sleeves").transform;
+            sleeves.SetParent(model, false);
+            SleeveVisual.Attach(sleeves, left);
         }
 
         public void SetWristFrame(bool left)
@@ -60,9 +64,11 @@ namespace OfficeQuest
             triggerPose = Mathf.MoveTowards(triggerPose, Mathf.Clamp01(trigger), speed);
             thumbPose = Mathf.MoveTowards(thumbPose, thumbTouched ? 1 : 0, speed);
             if (rendererHand == null) return;
-            rendererHand.SetBlendShapeWeight(0, gripPose * 100f);
-            rendererHand.SetBlendShapeWeight(1, triggerPose * 100f);
-            rendererHand.SetBlendShapeWeight(2, thumbPose * 100f);
+            rendererHand.SetBlendShapeWeight(0, Mathf.Max(triggerPose, gripPose * .20f) * 100f);
+            rendererHand.SetBlendShapeWeight(1, gripPose * 100f);
+            rendererHand.SetBlendShapeWeight(2, gripPose * 100f);
+            rendererHand.SetBlendShapeWeight(3, gripPose * 100f);
+            rendererHand.SetBlendShapeWeight(4, Mathf.Max(thumbPose, gripPose * .45f) * 100f);
         }
 
         private static Vector3 ReadVector(BinaryReader reader)
@@ -82,11 +88,11 @@ namespace OfficeQuest
             if (data == null) throw new InvalidOperationException("Missing hand mesh");
             using (var reader = new BinaryReader(new MemoryStream(data.bytes)))
             {
-                if (new string(reader.ReadChars(4)) != "SHND") throw new InvalidDataException("Invalid hand mesh");
-                int count = reader.ReadInt32(), indexCount = reader.ReadInt32();
-                var positions = new Vector3[4][];
-                var normals = new Vector3[4][];
-                for (int p = 0; p < 4; p++)
+                if (new string(reader.ReadChars(4)) != "SHN2") throw new InvalidDataException("Invalid hand mesh");
+                int count = reader.ReadInt32(), indexCount = reader.ReadInt32(), nailCount = reader.ReadInt32();
+                var positions = new Vector3[6][];
+                var normals = new Vector3[6][];
+                for (int p = 0; p < 6; p++)
                 {
                     positions[p] = new Vector3[count];
                     normals[p] = new Vector3[count];
@@ -94,7 +100,7 @@ namespace OfficeQuest
                 var uv = new Vector2[count];
                 for (int i = 0; i < count; i++)
                 {
-                    for (int p = 0; p < 4; p++)
+                    for (int p = 0; p < 6; p++)
                     {
                         positions[p][i] = ReadVector(reader);
                         normals[p][i] = ReadVector(reader);
@@ -103,12 +109,14 @@ namespace OfficeQuest
                 }
                 var indices = new int[indexCount];
                 for (int i = 0; i < indexCount; i++) indices[i] = reader.ReadInt32();
-                rightMesh = CreateMesh(false, positions, normals, uv, indices);
-                leftMesh = CreateMesh(true, positions, normals, uv, indices);
+                var nails = new int[nailCount];
+                for (int i = 0; i < nailCount; i++) nails[i] = reader.ReadInt32();
+                rightMesh = CreateMesh(false, positions, normals, uv, indices, nails);
+                leftMesh = CreateMesh(true, positions, normals, uv, indices, nails);
             }
         }
 
-        private static Mesh CreateMesh(bool left, Vector3[][] positions, Vector3[][] normals, Vector2[] uv, int[] indices)
+        private static Mesh CreateMesh(bool left, Vector3[][] positions, Vector3[][] normals, Vector2[] uv, int[] indices, int[] nails)
         {
             int count = uv.Length;
             var vertices = new Vector3[count];
@@ -126,9 +134,15 @@ namespace OfficeQuest
             mesh.vertices = vertices;
             mesh.normals = baseNormals;
             mesh.uv = uv;
-            mesh.triangles = triangles;
+            var nailTriangles = (int[])nails.Clone();
+            if (left)
+                for (int i = 0; i < nailTriangles.Length; i += 3)
+                    (nailTriangles[i + 1], nailTriangles[i + 2]) = (nailTriangles[i + 2], nailTriangles[i + 1]);
+            mesh.subMeshCount = 2;
+            mesh.SetTriangles(triangles, 0);
+            mesh.SetTriangles(nailTriangles, 1);
             mesh.RecalculateTangents();
-            for (int p = 1; p < 4; p++)
+            for (int p = 1; p < 6; p++)
             {
                 var dv = new Vector3[count];
                 var dn = new Vector3[count];
@@ -137,7 +151,7 @@ namespace OfficeQuest
                     dv[i] = Mirror(positions[p][i], left) - vertices[i];
                     dn[i] = Mirror(normals[p][i], left) - baseNormals[i];
                 }
-                mesh.AddBlendShapeFrame(p == 1 ? "Grip" : p == 2 ? "Trigger" : "Thumb", 100f, dv, dn, null);
+                mesh.AddBlendShapeFrame(new[] { "Index", "Middle", "Ring", "Little", "Thumb" }[p - 1], 100f, dv, dn, null);
             }
             mesh.RecalculateBounds();
             return mesh;

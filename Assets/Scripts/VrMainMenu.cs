@@ -75,8 +75,8 @@ namespace OfficeQuest
             if (forward.sqrMagnitude < .5f) forward = Vector3.forward;
             Quaternion facing = Quaternion.LookRotation(forward, Vector3.up);
             root.SetParent(null, false);
-            root.SetPositionAndRotation(head.position + facing * new Vector3(.42f, -.20f, 1.8f), facing);
-            root.localScale = Vector3.one * .4f;
+            root.SetPositionAndRotation(head.position + facing * new Vector3(.50f, -.16f, 2.05f), facing);
+            root.localScale = Vector3.one * .52f;
             MakeConsole(head);
             IsOpen = true;
             page = Page.Main;
@@ -119,13 +119,8 @@ namespace OfficeQuest
         {
             if (!IsOpen || menuRig == null || menuHead == null) return;
             menuTurnCooldown = Mathf.Max(0, menuTurnCooldown - dt);
-            Vector3 forward = Vector3.ProjectOnPlane(menuHead.forward, Vector3.up).normalized;
-            if (forward.sqrMagnitude < .5f) forward = menuRig.forward;
-            Vector3 right = Vector3.Cross(Vector3.up, forward);
-            Vector3 motion = Vector3.ClampMagnitude(forward * move.y + right * move.x, 1) * (1.2f * dt);
-            Vector3 offset = Vector3.ProjectOnPlane(menuRig.position + motion - savedRigPosition, Vector3.up);
-            if (offset.magnitude > 1.4f) motion = savedRigPosition + offset.normalized * 1.4f - menuRig.position;
-            Vector3 position = menuRig.position + motion;
+            // The menu allows turning in place. Stick translation is disabled.
+            Vector3 position = menuRig.position;
             Quaternion rotation = menuRig.rotation;
             float angle = 0;
             if (SmoothTurn && Mathf.Abs(turn.x) > .18f)
@@ -138,7 +133,7 @@ namespace OfficeQuest
                 position = menuHead.position + spin * (position - menuHead.position);
                 rotation = spin * rotation;
             }
-            if (motion.sqrMagnitude > .00000001f || angle != 0) SetMenuRigPose(position, rotation);
+            if (angle != 0) SetMenuRigPose(position, rotation);
         }
 
         private static VrText MenuText(Transform parent, Vector3 pos, float width, float height,
@@ -168,7 +163,7 @@ namespace OfficeQuest
             MakePart("Console enclosure", new Vector3(0, 0, .08f),
                 new Vector3(2.76f, 1.60f, .15f), statusMaterial);
             float floor = head.parent != null ? head.parent.position.y : head.position.y - 1.65f;
-            float height = Mathf.Max(.4f, (root.position.y - floor) / .4f);
+            float height = Mathf.Max(.4f, (root.position.y - floor) / root.lossyScale.x);
             MakePart("Console support", new Vector3(0, -height / 2 - .25f, .12f),
                 new Vector3(.22f, height - .5f, .22f), statusMaterial);
             MakePart("Console foot", new Vector3(0, -height + .045f, .12f),

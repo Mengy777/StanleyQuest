@@ -72,6 +72,21 @@ public static class StanleyUpdateTest
         Physics.SyncTransforms();
         var glass = window.GetComponent<Collider>();
         Check(Vector3.Distance(glass.bounds.center, glassBefore) > 2f, "Glass collider still blocks the opening");
+        var fire = data.entities.First(e => e.name == "bossofficefireup");
+        var fireTransform = MapLogicData.Resolve(root, fire.path);
+        var fireMover = fireTransform.GetComponent<ImportedLinearMover>();
+        Check(fireMover != null, "Fireplace mover missing");
+        Vector3 fireBefore = fireTransform.localPosition;
+        for (int i = 0; i < 100; i++)
+        {
+            logic.Tick(Vector3.one * 10000, .05f);
+            fireMover.Advance(.05f);
+        }
+        Check(logic.FireplaceSoundPlayed, "Fireplace sound was not scheduled");
+        Check(Vector3.Distance(fireBefore, fireTransform.localPosition) > .1f,
+            "Correct code did not open the fireplace");
+        logic.Reset();
+        Check(!logic.FireplaceSoundPlayed, "Fireplace did not reset");
         logic.Dispose();
         UnityEngine.Object.DestroyImmediate(voice);
         Debug.Log("[StanleyUpdateTest] PASS: keypad, boss narration and passage.");

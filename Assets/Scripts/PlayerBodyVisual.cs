@@ -44,7 +44,7 @@ namespace OfficeQuest
             forward.y = 0;
             float headYaw = forward.sqrMagnitude > .02f ? Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg : yaw;
             float desired = headYaw;
-            if (leftHand.gameObject.activeInHierarchy && rightHand.gameObject.activeInHierarchy)
+            if (Reachable(head, leftHand, true) && Reachable(head, rightHand, false))
             {
                 Vector3 midpoint = space.InverseTransformPoint((leftHand.position + rightHand.position) * .5f);
                 Vector3 relative = midpoint - space.InverseTransformPoint(head.position);
@@ -81,8 +81,8 @@ namespace OfficeQuest
 
         public void Tick(Transform head, Transform leftHand, Transform rightHand, float dt)
         {
-            bool l = leftHand.gameObject.activeInHierarchy;
-            bool r = rightHand.gameObject.activeInHierarchy;
+            bool l = Reachable(head, leftHand, true);
+            bool r = Reachable(head, rightHand, false);
             torso.gameObject.SetActive((l || r) && avatar == null);
             avatar?.SetVisible(l || r);
             legs.SetVisible(l || r);
@@ -108,6 +108,12 @@ namespace OfficeQuest
                 legs.GetPose(false, out var rh, out var rk, out var ra, out var rf);
                 avatar.Leg(true, lh, lk, la, lf); avatar.Leg(false, rh, rk, ra, rf);
             }
+        }
+
+        private bool Reachable(Transform head, Transform hand, bool isLeft)
+        {
+            return hand != null && hand.gameObject.activeInHierarchy &&
+                Vector3.Distance(hand.position, Shoulder(head, isLeft)) <= Reach + .12f;
         }
 
         private void UpdateArm(Arm arm, bool visible, bool isLeft, Transform head,

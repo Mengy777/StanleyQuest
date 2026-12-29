@@ -43,6 +43,9 @@ namespace OfficeQuest
         private bool begun, suppressFirst, draining;
         private BossKeypad bossKeypad;
         private State bossCorrect, bossWrong;
+        private AudioSource fireplaceAudio;
+        private float fireplaceSoundAt = -1;
+        public bool FireplaceSoundPlayed { get; private set; }
         public int EntityCount => states.Count;
         public int FiredTriggers { get; private set; }
         public event Action<string> LevelChangeRequested;
@@ -110,6 +113,7 @@ namespace OfficeQuest
                     node => states.TryGetValue(node, out var s) && s.spec.kind == "path" ? s.spec : null,
                     name => states.Values.FirstOrDefault(s => s.spec.kind == "path" && s.spec.name == name)?.spec.node ?? -1);
             }
+            ConfigureFireplace();
             // This frosted window occupies the same opening as the two moving
             // panels. Its independent collider otherwise blocks the passage.
             if (states.TryGetValue(5914, out var bossPanel) && bossPanel.spec.name == "bossofficedoor")
@@ -132,10 +136,40 @@ namespace OfficeQuest
             Reset();
         }
 
+        private void ConfigureFireplace()
+        {
+            var relay = states.Values.FirstOrDefault(s => s.spec.name == "bossofficerelayfireplace");
+            if (relay == null) return;
+            // The source uses named recipients for these inputs. Retain the
+            // delays and directions from the original relay.
+            var sequence = new (string name, int input, float delay)[]
+            {
+                ("bossofficefireside", 6, 6f), ("bossdoorprime2", 6, 6f),
+                ("bossdoorprime1", 6, 6f), ("bossofficefirebottomdown", 6, 0f),
+                ("bossofficefirebottom", 6, .5f), ("bossofficefireup", 6, 2f),
+                ("bossofficefiredown", 6, 2f), ("bossofficefirebottomdown", 7, 9.2f),
+                ("bossofficefirebottom", 7, 6.7f)
+            };
+            var links = new List<MapLogicData.Link>();
+            foreach (var item in sequence)
+            {
+                var recipient = states.Values.FirstOrDefault(s => s.spec.name == item.name);
+                if (recipient == null) continue;
+                links.Add(new MapLogicData.Link { output = 0, input = item.input,
+                    target = recipient.spec.node, delay = item.delay, parameter = "" });
+            }
+            relay.spec.links = links.ToArray();
+            var anchor = states.Values.FirstOrDefault(s => s.spec.name == "bossofficefireside");
+            if (anchor != null) fireplaceAudio = FireplaceSound.CreateSource(anchor.transform);
+        }
+
         public void Reset()
         {
             begun = false; suppressFirst = false; time = 0; FiredTriggers = 0;
             bossKeypad?.Reset();
+            fireplaceSoundAt = -1;
+            FireplaceSoundPlayed = false;
+            if (fireplaceAudio != null) fireplaceAudio.Stop();
             deliveries.Clear(); firedLinks.Clear();
             foreach (var state in states.Values)
             {
@@ -180,6 +214,13 @@ namespace OfficeQuest
             if (!begun) return;
             time += Mathf.Max(0, dt);
             bossKeypad?.Tick(time);
+            if (fireplaceSoundAt >= 0 && time >= fireplaceSoundAt)
+            {
+                fireplaceSoundAt = -1;
+                FireplaceSoundPlayed = true;
+                if (Application.isPlaying && fireplaceAudio != null)
+                    fireplaceAudio.PlayOneShot(FireplaceSound.Clip);
+            }
             Vector3 point = headPosition - Vector3.up * .65f;
             foreach (var state in states.Values)
             {
@@ -361,6 +402,12 @@ namespace OfficeQuest
             foreach (var remove in unsubscribe) remove();
             unsubscribe.Clear();
             deliveries.Clear();
+            if (fireplaceAudio != null)
+            {
+                if (Application.isPlaying) UnityEngine.Object.Destroy(fireplaceAudio);
+                else UnityEngine.Object.DestroyImmediate(fireplaceAudio);
+                fireplaceAudio = null;
+            }
         }
 
         private void Apply(Delivery d)
@@ -407,7 +454,11 @@ namespace OfficeQuest
                     if (input == 0 || input == 1 || input == 33) ActivateTransition(s);
                     break;
                 case "relay":
-                    if (input == 0) Emit(s.spec.node, 0, d.value);
+                    if (input == 0)
+                    {
+                        if (s.spec.name == "bossofficerelayfireplace") fireplaceSoundAt = time + 1.8f;
+                        Emit(s.spec.node, 0, d.value);
+                    }
                     break;
                 case "scene":
                     if (input == 0 || input == 1)

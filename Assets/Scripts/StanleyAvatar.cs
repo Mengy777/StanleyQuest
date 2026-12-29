@@ -69,7 +69,7 @@ namespace OfficeQuest
                 for (int s = 0; s < subs; s++)
                 {
                     ReadIndices(reader); // Complete model is retained in the local export.
-                    mesh.SetTriangles(ReadIndices(reader), s, false);
+                    mesh.SetTriangles(WithoutLegacyHands(ReadIndices(reader), weights), s, false);
                 }
                 mesh.RecalculateTangents(); mesh.RecalculateBounds();
             }
@@ -88,6 +88,25 @@ namespace OfficeQuest
             renderer.localBounds = new Bounds(new Vector3(0, .08f, .08f), Vector3.one * 3);
             renderer.shadowCastingMode = ShadowCastingMode.Off; renderer.receiveShadows = false;
             root.gameObject.SetActive(false);
+        }
+
+        private static int[] WithoutLegacyHands(int[] triangles, BoneWeight[] weights)
+        {
+            float HandWeight(BoneWeight w)
+            {
+                float Total(int i, float v) => (i >= 10 && i <= 19) || (i >= 23 && i <= 32) ? v : 0;
+                return Total(w.boneIndex0, w.weight0) + Total(w.boneIndex1, w.weight1) +
+                    Total(w.boneIndex2, w.weight2) + Total(w.boneIndex3, w.weight3);
+            }
+            var kept = new System.Collections.Generic.List<int>(triangles.Length);
+            for (int i = 0; i < triangles.Length; i += 3)
+            {
+                int a = triangles[i], b = triangles[i + 1], c = triangles[i + 2];
+                if ((HandWeight(weights[a]) + HandWeight(weights[b]) + HandWeight(weights[c])) / 3f > .32f)
+                    continue;
+                kept.Add(a); kept.Add(b); kept.Add(c);
+            }
+            return kept.ToArray();
         }
 
         private static Vector3 ReadVector(BinaryReader r) => new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle());

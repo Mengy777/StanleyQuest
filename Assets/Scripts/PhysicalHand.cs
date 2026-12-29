@@ -13,7 +13,7 @@ namespace OfficeQuest
         private Rigidbody body;
         private HandVisual visual;
         private Collider[] shapes;
-        private bool left, tracking, hasTarget;
+        private bool left, tracking, hasTarget, restoreInterpolation;
         private Pose target, previousTarget;
         private Vector3 targetVelocity, targetAngularVelocity;
         private float previousSampleTime, nextFeedback;
@@ -133,7 +133,7 @@ namespace OfficeQuest
         public void SetTracking(bool valid, Pose grip, HandCalibration calibration,
             float gripValue, float trigger, bool thumb, Vector3 shoulder, float reach)
         {
-            if (!valid)
+            if (!valid || !Finite(grip.position) || !Finite(grip.rotation))
             {
                 Suspend();
                 return;
@@ -144,6 +144,14 @@ namespace OfficeQuest
             // unreachable controller pose from stretching the avatar.
             next.position = shoulder + Vector3.ClampMagnitude(next.position - shoulder, reach);
             float now = Time.unscaledTime;
+            // A new tracking origin or a resumed session can leave the simulated
+            // body far away. Never drive an arm across the world to catch up.
+            if (hasTarget && (Vector3.Distance(body.position, shoulder) > reach + .16f ||
+                Vector3.Distance(next.position, previousTarget.position) > .75f))
+            {
+                Suspend();
+                tracking = true;
+            }
             if (!hasTarget)
             {
                 target = previousTarget = next;
@@ -151,10 +159,7 @@ namespace OfficeQuest
                 previousSampleTime = now;
                 // Do not reappear inside a wall after a tracking interruption.
                 if (!ClearAt(next)) return;
-                body.position = next.position;
-                body.rotation = next.rotation;
-                body.linearVelocity = body.angularVelocity = Vector3.zero;
-                body.gameObject.SetActive(true);
+                PlaceAt(next);
                 RefreshIgnores();
                 hasTarget = true;
             }
@@ -178,11 +183,33 @@ namespace OfficeQuest
             }
         }
 
+        private static bool Finite(Vector3 v) =>
+            !float.IsNaN(v.x) && !float.IsNaN(v.y) && !float.IsNaN(v.z) &&
+            !float.IsInfinity(v.x) && !float.IsInfinity(v.y) && !float.IsInfinity(v.z);
+
+        private static bool Finite(Quaternion q) =>
+            Finite(new Vector3(q.x, q.y, q.z)) && !float.IsNaN(q.w) && !float.IsInfinity(q.w) &&
+            q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w > .5f;
+
+        private void PlaceAt(Pose pose)
+        {
+            // Interpolation can retain the origin's previous physics pose when
+            // an inactive body is enabled. Seed both Transform and Rigidbody.
+            body.interpolation = RigidbodyInterpolation.None;
+            body.transform.SetPositionAndRotation(pose.position, pose.rotation);
+            body.gameObject.SetActive(true);
+            body.position = pose.position;
+            body.rotation = pose.rotation;
+            body.transform.SetPositionAndRotation(pose.position, pose.rotation);
+            body.linearVelocity = body.angularVelocity = Vector3.zero;
+            restoreInterpolation = true;
+        }
+
         // The latest OpenXR sample is used by the next physics step. Rendering
         // and IK still use the simulated wrist, including its contacts.
         public void SampleBeforeRender(Pose grip, HandCalibration calibration, Vector3 shoulder, float reach)
         {
-            if (!Tracked) return;
+            if (!Tracked || !Finite(grip.position) || !Finite(grip.rotation)) return;
             Pose next = HandAnatomy.WristPose(grip, calibration, left);
             next.position = shoulder + Vector3.ClampMagnitude(next.position - shoulder, reach);
             target = next;
@@ -223,6 +250,11 @@ namespace OfficeQuest
         private void FixedUpdate()
         {
             if (!tracking || !hasTarget || body == null || !body.gameObject.activeSelf) return;
+            if (restoreInterpolation)
+            {
+                body.interpolation = RigidbodyInterpolation.Interpolate;
+                restoreInterpolation = false;
+            }
             float dt = Time.fixedDeltaTime;
             RestoreClearCollisions();
             HandAnatomy.DrivePosition(body, target.position, targetVelocity, 42f, MaxForce, dt);
@@ -255,10 +287,12 @@ namespace OfficeQuest
                 if (teleport) Release(false);
                 else held.Rebase(from, to);
             }
-            body.position = Map(body.position);
-            body.rotation = delta * body.rotation;
-            body.linearVelocity = delta * body.linearVelocity;
-            body.angularVelocity = delta * body.angularVelocity;
+            Vector3 velocity = delta * body.linearVelocity;
+            Vector3 angularVelocity = delta * body.angularVelocity;
+            var rebased = new Pose(Map(body.position), delta * body.rotation);
+            PlaceAt(rebased);
+            body.linearVelocity = velocity;
+            body.angularVelocity = angularVelocity;
             target = new Pose(Map(target.position), delta * target.rotation);
             previousTarget = new Pose(Map(previousTarget.position), delta * previousTarget.rotation);
             targetVelocity = delta * targetVelocity;

@@ -67,6 +67,38 @@ public static class HandSystemTest
         Check(Vector3.Angle(HandAnatomy.BakedToGrip * new Vector3(0, .9367497f, -.35f),
             Vector3.forward) < .1f, "Index direction must align with OpenXR grip +Z.");
         EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+        var owner = new GameObject("Tracking initialization test");
+        var physical = owner.AddComponent<PhysicalHand>();
+        physical.Initialize(false, null);
+        try
+        {
+            foreach (Vector3 position in new[] { new Vector3(120, 3, -80), new Vector3(-45, 2, 90) })
+            {
+                physical.Suspend();
+                Pose sample = new Pose(position, Quaternion.Euler(13, 67, -9));
+                Pose expected = HandAnatomy.WristPose(sample, default, false);
+                physical.SetTracking(true, sample, default, 0, 0, false, position, .60f);
+                Check(physical.Tracked, "First valid sample did not activate the wrist.");
+                Check(Vector3.Distance(physical.Wrist.position, expected.position) < .001f,
+                    "Wrist retained its old world-space transform.");
+                Check(Quaternion.Angle(physical.Wrist.rotation, expected.rotation) < .1f,
+                    "Wrist retained its old rotation.");
+                var mesh = physical.Wrist.GetComponentInChildren<SkinnedMeshRenderer>().sharedMesh;
+                Check(mesh.blendShapeCount == 5 && mesh.subMeshCount == 2,
+                    "Independent finger poses or nail geometry missing.");
+            }
+            Pose from = new Pose(new Vector3(-45, 2, 90), Quaternion.identity);
+            Pose to = new Pose(new Vector3(30, 2, -70), Quaternion.Euler(0, 90, 0));
+            Vector3 before = physical.Wrist.position;
+            physical.Rebase(from, to, true);
+            Vector3 rebasedExpected = to.position + to.rotation * (before - from.position);
+            Check(Vector3.Distance(physical.Wrist.position, rebasedExpected) < .001f, "Rebase retained old wrist pose.");
+        }
+        finally
+        {
+            if (physical.Body != null) UnityEngine.Object.DestroyImmediate(physical.Body.gameObject);
+            UnityEngine.Object.DestroyImmediate(owner);
+        }
         SimulationMode previousMode = Physics.simulationMode;
         Physics.simulationMode = SimulationMode.Script;
         GameObject hand = null, wall = null;

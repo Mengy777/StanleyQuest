@@ -201,10 +201,10 @@ def make_mesh(source, output):
             triangle_uv.append(uv3)
         cache.write_text(json.dumps({'vertices':skin_uv,'triangles':triangle_uv},separators=(',',':')),encoding='utf8')
     base={'Index':[20,27,15],'Middle':[20,28,17],'Ring':[23,30,18],'Little':[26,33,20],'Thumb':[22,28]}
-    grip={**base,'Middle':[55,68,43],'Ring':[57,70,44],'Little':[59,72,46],'Thumb':[30,38]}
-    trigger={**base,'Index':[60,70,42]}
-    thumb={**base,'Thumb':[42,52]}
-    poses=[skin(hand,posed(hand,a)) for a in (base,grip,trigger,thumb)]
+    curls={'Index':[60,70,42],'Middle':[55,68,43],'Ring':[57,70,44],
+           'Little':[59,72,46],'Thumb':[42,52]}
+    shapes=[base]+[{**base, finger:angles} for finger,angles in curls.items()]
+    poses=[skin(hand,posed(hand,a)) for a in shapes]
     hw=hand.position('Wrist_R'); hm=hand.position('Middle_Proximal_R')
     hb=basis(sub(hm,hw),sub(hand.position('Index_Proximal_R'),hand.position('Little_Proximal_R')))
     palmar=scale(hb[2],-1)
@@ -219,14 +219,72 @@ def make_mesh(source, output):
         q=in_basis(p,(0,0,0) if normal else anchor,(hb[0],hb[1],palmar))
         return tuple(q[0]*forward[i]+q[1]*across[i]+q[2]*inward[i] for i in range(3))
     converted=[([convert(p) for p in ps],[unit(convert(n,True)) for n in ns]) for ps,ns in poses]
+    # Project separate nail plates onto the source surface. Barycentric
+    # coordinates carry the plates through each independent finger pose.
+    original_indices=indices[:]
     indices=[x for i in range(0,len(indices),3) for x in (indices[i],indices[i+2],indices[i+1])]
+    nail_indices=[]
+    all_uv=list(uv)
+    dorsal=scale(palmar,-1)
+    def hit_surface(q, normal):
+        origin=add(q,scale(normal,.035)); ray=scale(normal,-1)
+        best=None; best_t=.065
+        for k in range(0,len(original_indices),3):
+            ids=original_indices[k:k+3]; a,b,c=(rest[j] for j in ids)
+            e1=sub(b,a); e2=sub(c,a); h=cross(ray,e2); det=dot(e1,h)
+            if abs(det)<1e-10: continue
+            inv=1/det; s=sub(origin,a); u=inv*dot(s,h)
+            if u<0 or u>1: continue
+            v=inv*dot(ray,cross(s,e1))
+            if v<0 or u+v>1: continue
+            t=inv*dot(e2,cross(s,e1))
+            if 0<t<best_t: best_t=t; best=(ids,(1-u-v,u,v))
+        return best
+    for finger in ('Index','Middle','Ring','Little','Thumb'):
+        distal=hand.position(finger+'_Distal_R'); tip=hand.position(finger+'_Tip_R')
+        direction=unit(sub(tip,distal))
+        normal=dorsal if finger!='Thumb' else unit(add(scale(dorsal,.65),scale(hb[1],.75)))
+        across=unit(cross(direction,normal))
+        normal=unit(cross(across,direction))
+        if dot(normal,dorsal)<0: normal=scale(normal,-1)
+        center=add(distal,scale(sub(tip,distal),.56))
+        width={'Index':.0038,'Middle':.0040,'Ring':.0037,'Little':.0030,'Thumb':.0045}[finger]
+        length={'Index':.0060,'Middle':.0062,'Ring':.0058,'Little':.0048,'Thumb':.0065}[finger]
+        hits=[]
+        for row in range(7):
+            v=-1+row/3
+            for col in range(5):
+                u=-1+col/2
+                q=add(center,add(scale(direction,v*length),scale(across,u*width*math.sqrt(1-.82*v*v))))
+                hits.append(hit_surface(q,normal))
+        if any(hit is None for hit in hits):
+            print('Skipped nail projection:',finger); continue
+        start=len(all_uv)
+        for j,(ids,weights) in enumerate(hits):
+            row,col=divmod(j,5); u=-1+col/2; v=-1+row/3
+            lift=.00045+.00045*(1-u*u)*(1-v*v)
+            for ps,ns in converted:
+                p=weighted([ps[i] for i in ids],weights)
+                n=unit(weighted([ns[i] for i in ids],weights))
+                ps.append(add(p,scale(n,lift))); ns.append(n)
+            all_uv.append((col/4,row/6))
+        for row in range(6):
+            for col in range(4):
+                a=start+row*5+col
+                for tri in ((a,a+1,a+5),(a+1,a+6,a+5)):
+                    ps,ns=converted[0]
+                    x,y,z=tri
+                    if dot(cross(sub(ps[y],ps[x]),sub(ps[z],ps[x])),ns[x])<0: tri=(x,z,y)
+                    nail_indices.extend(tri)
+    print('Nail triangles',len(nail_indices)//3)
     output.mkdir(parents=True,exist_ok=True)
     with (output/'RightGrip.bytes').open('wb') as f:
-        f.write(struct.pack('<4sII',b'SHND',len(rest),len(indices)))
-        for i in range(len(rest)):
+        f.write(struct.pack('<4sIII',b'SHN2',len(all_uv),len(indices),len(nail_indices)))
+        for i in range(len(all_uv)):
             for ps,ns in converted: f.write(struct.pack('<6f',*ps[i],*ns[i]))
-            f.write(struct.pack('<2f',uv[i][0],1-uv[i][1]))
-        f.write(struct.pack('<'+'I'*len(indices),*indices))
+            f.write(struct.pack('<2f',all_uv[i][0],1-all_uv[i][1]))
+        combined=indices+nail_indices
+        f.write(struct.pack('<'+'I'*len(combined),*combined))
     return uv,triangle_uv,[x[0] for x in hand.access(hand.primitive['indices'])]
 
 def read_png(path):
