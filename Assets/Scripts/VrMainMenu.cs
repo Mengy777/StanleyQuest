@@ -42,7 +42,7 @@ namespace OfficeQuest
             root = new GameObject("StanleyQuest menu").transform;
             if (Application.isPlaying) DontDestroyOnLoad(root.gameObject);
             root.gameObject.SetActive(false);
-            backdrop = FindFirstObjectByType<MenuBackdrop>(FindObjectsInactive.Include);
+            backdrop = MenuBackdrop.Acquire();
         }
 
         public void Open(Transform head)

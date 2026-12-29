@@ -13,6 +13,21 @@ namespace OfficeQuest
         private Material screenMaterial, gradeMaterial;
         private Camera overlay;
         public Texture DisplayTexture { get; private set; }
+        private static MenuBackdrop shared;
+
+        public static MenuBackdrop Acquire()
+        {
+            var candidates = FindObjectsByType<MenuBackdrop>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            if (shared == null && candidates.Length > 0)
+            {
+                shared = candidates[0];
+                if (Application.isPlaying) DontDestroyOnLoad(shared.gameObject);
+            }
+            if (Application.isPlaying && shared != null)
+                foreach (var candidate in candidates)
+                    if (candidate != shared) Destroy(candidate.gameObject);
+            return shared;
+        }
 
         public void Configure()
         {
@@ -116,6 +131,7 @@ namespace OfficeQuest
 
         private void OnDestroy()
         {
+            if (shared == this) shared = null;
             if (first != null) { first.Release(); Destroy(first); }
             if (second != null) { second.Release(); Destroy(second); }
             if (raw != null) { raw.Release(); Destroy(raw); }

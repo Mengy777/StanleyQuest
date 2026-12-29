@@ -17,6 +17,7 @@ namespace OfficeQuest
             public Transform[] shapeTransforms;
             public ImportedHingedDoor door;
             public ImportedLinearMover mover;
+            public ImportedTrackTrain train;
             public bool enabled, locked, inside, fired, killed;
             public float value, resetAt;
             public int shuffleIndex;
@@ -42,6 +43,8 @@ namespace OfficeQuest
         private bool begun, suppressFirst, draining;
         public int EntityCount => states.Count;
         public int FiredTriggers { get; private set; }
+        public event Action<string> LevelChangeRequested;
+        public event Action<Transform, Transform> TeleportRequested;
 
         public MapLogicRuntime(Transform root, MapLogicData data, NarrativeDirector narrative, OfficePortals portals)
         {
@@ -58,7 +61,7 @@ namespace OfficeQuest
                 }
                 var state = new State { spec = spec, transform = transform,
                     door = transform.GetComponent<ImportedHingedDoor>() };
-                if (spec.kind == "trigger")
+                if (spec.kind == "trigger" || spec.kind == "level" || spec.kind == "teleport")
                     state.shapeTransforms = (spec.shapes ?? Array.Empty<MapLogicData.Shape>())
                         .Select(shape => string.IsNullOrEmpty(shape.path) ? transform : MapLogicData.Resolve(transform, shape.path)).ToArray();
                 if (spec.kind == "linear")
@@ -80,6 +83,13 @@ namespace OfficeQuest
                     door.Output += handler;
                     unsubscribe.Add(() => door.Output -= handler);
                 }
+                if (spec.kind == "train")
+                {
+                    state.train = transform.gameObject.AddComponent<ImportedTrackTrain>();
+                    Action<int> handler = node => Emit(node, 48);
+                    state.train.Passed += handler;
+                    unsubscribe.Add(() => state.train.Passed -= handler);
+                }
                 if (spec.kind == "button")
                 {
                     var action = transform.GetComponent<OfficeAction>();
@@ -89,6 +99,14 @@ namespace OfficeQuest
                         action.Configure("Use button", () => Press(node));
                     }
                 }
+            }
+            foreach (var state in states.Values)
+            {
+                if (state.train == null) continue;
+                state.train.Configure(state.spec, root.lossyScale.x,
+                    node => states.TryGetValue(node, out var s) ? s.transform : null,
+                    node => states.TryGetValue(node, out var s) && s.spec.kind == "path" ? s.spec : null,
+                    name => states.Values.FirstOrDefault(s => s.spec.kind == "path" && s.spec.name == name)?.spec.node ?? -1);
             }
             if (narrative != null) narrative.SceneFinished += OnSceneFinished;
             Reset();
@@ -108,18 +126,31 @@ namespace OfficeQuest
                 state.shuffle.Clear(); state.shuffleIndex = 0;
                 state.door?.ResetDoor();
                 state.mover?.ResetMover();
+                state.train?.ResetTrain();
                 if (state.spec.kind == "brush") SetBrush(state);
                 if (state.spec.kind == "portal") portals?.SetEnabled(state.spec.node, state.enabled);
             }
         }
 
-        public void Begin(bool skipped)
+        public void Begin(bool skipped, bool freedomEnding = false)
         {
             if (begun) return;
             begun = true; suppressFirst = skipped;
             foreach (var state in states.Values)
                 if (state.spec.kind == "relay" && state.spec.auto && state.enabled)
                     Emit(state.spec.node, 4); // LogicRelay.Start uses OnSpawn.
+            if (freedomEnding)
+            {
+                // The ending's opening relay is started by the original GameMaster.
+                foreach (var state in states.Values)
+                {
+                    if (state.spec.kind != "relay" || !state.enabled || state.spec.auto) continue;
+                    var links = state.spec.links ?? Array.Empty<MapLogicData.Link>();
+                    bool first = links.Any(l => states.TryGetValue(l.target, out var s) && s.spec.name == "VO_1");
+                    bool second = links.Any(l => states.TryGetValue(l.target, out var s) && s.spec.name == "VO_2");
+                    if (first && second) Emit(state.spec.node, 0);
+                }
+            }
             Drain();
         }
 
@@ -130,7 +161,7 @@ namespace OfficeQuest
             Vector3 point = headPosition - Vector3.up * .65f;
             foreach (var state in states.Values)
             {
-                if (state.spec.kind != "trigger") continue;
+                if (state.spec.kind != "trigger" && state.spec.kind != "level" && state.spec.kind != "teleport") continue;
                 if (!state.enabled) { state.inside = false; continue; }
                 bool inside = false;
                 var shapes = state.spec.shapes ?? Array.Empty<MapLogicData.Shape>();
@@ -147,11 +178,15 @@ namespace OfficeQuest
                 if (!suppressFirst && inside && !state.inside && !state.fired)
                 {
                     FiredTriggers++;
-                    Emit(state.spec.node, 1); // OnStartTouch
-                    Emit(state.spec.node, 0); // OnTrigger
+                    if (state.spec.kind == "trigger")
+                    {
+                        Emit(state.spec.node, 1); // OnStartTouch
+                        Emit(state.spec.node, 0); // OnTrigger
+                    }
+                    else ActivateTransition(state);
                     if (state.spec.once) state.fired = true;
                 }
-                if (!suppressFirst && !inside && state.inside && !state.fired)
+                if (state.spec.kind == "trigger" && !suppressFirst && !inside && state.inside && !state.fired)
                     Emit(state.spec.node, 2);
                 state.inside = inside;
             }
@@ -175,15 +210,24 @@ namespace OfficeQuest
         public void AdvanceMovers(Transform rig, CharacterController body, float dt)
         {
             if (!begun) return;
-            ImportedLinearMover rider = null;
-            if (Physics.Raycast(rig.position + Vector3.up * .35f, Vector3.down, out var hit, .7f, ~0, QueryTriggerInteraction.Ignore))
-                rider = hit.collider.GetComponentInParent<ImportedLinearMover>();
-            Vector3 before = rider != null ? rider.transform.position : Vector3.zero;
+            Transform rider = null;
+            Vector3 feet = body != null ? rig.TransformPoint(new Vector3(body.center.x, 0, body.center.z)) : rig.position;
+            if (Physics.Raycast(feet + Vector3.up * .35f, Vector3.down, out var hit, .7f, ~0, QueryTriggerInteraction.Ignore))
+            {
+                var train = hit.collider.GetComponentInParent<ImportedTrackTrain>();
+                var mover = hit.collider.GetComponentInParent<ImportedLinearMover>();
+                rider = train != null ? train.transform : mover != null ? mover.transform : null;
+            }
+            Vector3 before = rider != null ? rider.position : Vector3.zero;
             foreach (var state in states.Values)
-                if (state.mover != null && state.transform.gameObject.activeInHierarchy) state.mover.Advance(dt);
+            {
+                if (!state.transform.gameObject.activeInHierarchy) continue;
+                state.mover?.Advance(dt);
+                state.train?.Advance(dt);
+            }
             if (rider != null)
             {
-                Vector3 delta = rider.transform.position - before;
+                Vector3 delta = rider.position - before;
                 if (delta.sqrMagnitude > .0000001f) body.Move(delta);
             }
         }
@@ -206,6 +250,23 @@ namespace OfficeQuest
             if (!states.TryGetValue(node, out var target)) return;
             deliveries.Add(new Delivery { target = target, input = input, due = time, parameter = parameter });
             Drain();
+        }
+
+        private void ActivateTransition(State state)
+        {
+            if (!state.enabled || state.killed || state.fired) return;
+            if (state.spec.kind == "level")
+            {
+                if (state.spec.once) state.fired = true;
+                LevelChangeRequested?.Invoke(state.spec.destination);
+            }
+            else if (state.spec.kind == "teleport" && states.TryGetValue(state.spec.target, out var target))
+            {
+                Transform orientation = state.spec.useOrientation &&
+                    states.TryGetValue(state.spec.orientationTarget, out var orient) ? orient.transform : target.transform;
+                if (state.spec.once) state.fired = true;
+                TeleportRequested?.Invoke(target.transform, orientation);
+            }
         }
 
         private void OnSceneFinished(int node) => Emit(node, 35);
@@ -257,6 +318,7 @@ namespace OfficeQuest
         {
             var s = d.target;
             int input = d.input;
+            s.train?.Input(input, d.parameter);
             if (s.mover != null)
             {
                 if (input == 14) s.killed = true;
@@ -283,11 +345,15 @@ namespace OfficeQuest
                 return;
             }
             if (input == 8 || input == 9) { s.locked = input == 8; s.door?.ApplyInput(input); return; }
-            if (s.mover != null) return;
+            if (s.mover != null || s.train != null) return;
             if (s.spec.kind == "door") { s.door?.ApplyInput(input); return; }
             if (!s.enabled) return;
             switch (s.spec.kind)
             {
+                case "level":
+                case "teleport":
+                    if (input == 0 || input == 1 || input == 33) ActivateTransition(s);
+                    break;
                 case "relay":
                     if (input == 0) Emit(s.spec.node, 0, d.value);
                     break;

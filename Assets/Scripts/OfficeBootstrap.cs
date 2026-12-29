@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.XR;
+using UnityEngine.SceneManagement;
 using CommonUsages = UnityEngine.XR.CommonUsages;
 
 namespace OfficeQuest
@@ -24,6 +25,15 @@ namespace OfficeQuest
         private MapWalkGuard walkGuard;
         private bool openingNotified;
         private GameObject importedMap;
+        [SerializeField] private int mapNumber = 1;
+        private string pendingLevel;
+        private Transform pendingDestination, pendingOrientation;
+        private AsyncOperation loading;
+        private VrEnding ending;
+        private Material freedomSky, previousSky;
+        private int finalSceneNode = -1;
+        private string transitionNotice;
+        private float noticeUntil;
         private VrPointer pointer, otherPointer;
         private readonly ControllerAim controllerAim = new ControllerAim();
         private bool pointerLeft;
@@ -49,11 +59,12 @@ namespace OfficeQuest
 #endif
         private const float EyeHeight = 1.65f;
 
-        public void ConfigureImportedEnvironment(Vector3 position, float yawDegrees)
+        public void ConfigureImportedEnvironment(Vector3 position, float yawDegrees, int number = 1)
         {
             importedEnvironment = true;
             spawnPosition = position;
             spawnYaw = yawDegrees;
+            mapNumber = number;
         }
 
         public void ShowStorySubtitle(string line)
@@ -145,6 +156,16 @@ namespace OfficeQuest
             view.farClipPlane = 60f;
             view.clearFlags = CameraClearFlags.SolidColor;
             view.backgroundColor = new Color(0.12f, 0.18f, 0.22f);
+            if (mapNumber == 3)
+            {
+                freedomSky = FreedomSky.Create();
+                if (freedomSky != null)
+                {
+                    previousSky = RenderSettings.skybox;
+                    RenderSettings.skybox = freedomSky;
+                    view.clearFlags = CameraClearFlags.Skybox;
+                }
+            }
             view.cullingMask &= ~((1 << MenuBackdrop.Layer) | (1 << MenuBackdrop.OverlayLayer));
             head.gameObject.AddComponent<AudioListener>();
             leftHand = MakeHand("Left hand", true);
@@ -158,7 +179,7 @@ namespace OfficeQuest
             if (importedEnvironment)
             {
                 menu = gameObject.AddComponent<VrMainMenu>();
-                var map = GameObject.Find("Map 1 local geometry");
+                var map = GameObject.Find("Map " + mapNumber + " local geometry");
                 importedMap = map;
                 areaVisibility = map != null ? map.GetComponent<MapAreaVisibility>() : null;
                 menu.Initialize(map);
@@ -166,15 +187,29 @@ namespace OfficeQuest
                 voice.playOnAwake = false;
                 voice.spatialBlend = 0f;
                 voice.volume = .85f;
-                narrative = new NarrativeDirector(map != null ? map.transform : null, voice);
-                opening = new VrOpening();
-                var logicData = MapLogicData.Load();
+                narrative = new NarrativeDirector(map != null ? map.transform : null, voice, mapNumber);
+                if (mapNumber == 1) opening = new VrOpening();
+                var logicData = MapLogicData.Load(mapNumber);
                 portals = new OfficePortals(map != null ? map.transform : null, view, logicData);
                 if (logicData != null && map != null)
                 {
                     narrative.ExternalLogic = true;
                     mapLogic = new MapLogicRuntime(map.transform, logicData, narrative, portals);
+                    mapLogic.LevelChangeRequested += QueueLevel;
+                    mapLogic.TeleportRequested += QueueTeleport;
                     walkGuard = new MapWalkGuard(map.transform);
+                    if (mapNumber != 1)
+                    {
+                        narrative.BeginLevel();
+                        if (mapNumber == 3)
+                        {
+                            foreach (var entity in logicData.entities)
+                                if (entity.kind == "scene" && entity.name == "VO_3") finalSceneNode = entity.node;
+                            narrative.SceneFinished += OnEndingScene;
+                        }
+                        mapLogic.Begin(false, mapNumber == 3);
+                        openingNotified = true;
+                    }
                 }
                 menu.RestartRequested += RestartLevel;
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
@@ -217,6 +252,27 @@ namespace OfficeQuest
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
             if (selfTesting) return;
 #endif
+            if (loading != null) return;
+            if (pendingLevel != null)
+            {
+                string scene = pendingLevel;
+                pendingLevel = null;
+                loading = SceneManager.LoadSceneAsync(scene, LoadSceneMode.Single);
+                return;
+            }
+            if (pendingDestination != null)
+            {
+                Vector3 direction = Vector3.ProjectOnPlane(pendingOrientation.forward, Vector3.up);
+                Quaternion rotation = direction.sqrMagnitude > .01f
+                    ? Quaternion.LookRotation(direction, Vector3.up) : rig.rotation;
+                bool wasEnabled = body.enabled;
+                body.enabled = false;
+                Vector3 offset = new Vector3(head.localPosition.x, 0, head.localPosition.z);
+                rig.SetPositionAndRotation(pendingDestination.position - rotation * offset, rotation);
+                body.enabled = wasEnabled;
+                pendingDestination = pendingOrientation = null;
+                portals?.ResetTracking();
+            }
             var hmd = InputDevices.GetDeviceAtXRNode(XRNode.Head);
             bool xr = XRSettings.isDeviceActive && hmd.isValid;
             Vector2 movement = Vector2.zero;
@@ -325,6 +381,14 @@ namespace OfficeQuest
                 aimRay = new Ray(head.position, head.forward);
             }
 
+            if (ending != null)
+            {
+                ending.Tick(Time.unscaledDeltaTime);
+                hud.Hide(); pointer.Hide(); otherPointer.Hide();
+                leftHand.gameObject.SetActive(false); rightHand.gameObject.SetActive(false);
+                if (interact && ending.Ready) pendingLevel = "Map1VR";
+                return;
+            }
             if (menu != null)
             {
                 // Wait for the headset before starting the story on Android.
@@ -434,7 +498,8 @@ namespace OfficeQuest
             {
                 mapLogic?.Tick(head.position, Time.unscaledDeltaTime);
                 narrative.Tick(head.position, Time.unscaledDeltaTime);
-                hud.SetSubtitle(menu == null || menu.Subtitles ? narrative.Caption : "");
+                    hud.SetSubtitle(Time.unscaledTime < noticeUntil ? transitionNotice :
+                        menu == null || menu.Subtitles ? narrative.Caption : "");
                 return;
             }
             if (menu != null && !menu.Subtitles)
@@ -453,6 +518,11 @@ namespace OfficeQuest
 
         private void RestartLevel()
         {
+            if (mapNumber != 1)
+            {
+                pendingLevel = "Map1VR";
+                return;
+            }
             opening?.Reset();
             portals?.ResetTracking();
             openingNotified = false;
@@ -482,14 +552,46 @@ namespace OfficeQuest
 #endif
             if (playerBody != null && head != null)
                 playerBody.Tick(head, leftHand, leftVisual, rightHand, rightVisual, Time.unscaledDeltaTime);
-            if (menu != null && !menu.IsOpen && opening != null && opening.Finished)
+            if (menu != null && !menu.IsOpen && (opening == null || opening.Finished))
                 portals?.Render();
+        }
+
+        private void QueueLevel(string destination)
+        {
+            string key = (destination ?? "").ToLowerInvariant();
+            if (key == "map2_ud_master") pendingLevel = "Map2VR";
+            else if (key == "freedom_ud_master") pendingLevel = "Map3VR";
+            else if (key == "map1_ud_master") pendingLevel = "Map1VR";
+            else
+            {
+                transitionNotice = "Этот сюжетный переход пока недоступен.";
+                noticeUntil = Time.unscaledTime + 4f;
+                Debug.LogWarning("[Story] Unsupported destination: " + destination);
+            }
+        }
+
+        private void QueueTeleport(Transform destination, Transform orientation)
+        {
+            pendingDestination = destination;
+            pendingOrientation = orientation != null ? orientation : destination;
+        }
+
+        private void OnEndingScene(int node)
+        {
+            if (node == finalSceneNode && ending == null) ending = new VrEnding(head);
         }
 
         private void OnDestroy()
         {
             if (menu != null) menu.RestartRequested -= RestartLevel;
             opening?.Dispose();
+            if (narrative != null) narrative.SceneFinished -= OnEndingScene;
+            ending?.Dispose();
+            if (freedomSky != null)
+            {
+                if (RenderSettings.skybox == freedomSky) RenderSettings.skybox = previousSky;
+                Destroy(freedomSky);
+            }
             mapLogic?.Dispose();
             portals?.Dispose();
             playerBody?.Dispose();

@@ -19,6 +19,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--bundle", type=Path, help="Local StreamingAssets/voice.default bundle")
+    parser.add_argument("--search-other-assets", action="store_true", help="Search local assets for clips absent from the bundle")
     parser.add_argument("--story", type=Path, required=True)
     parser.add_argument("--logic", type=Path, help="Include linked Map 1 scenes")
     parser.add_argument("--decoder", type=Path, required=True)
@@ -41,9 +42,11 @@ def main():
     assets = ([args.bundle] if args.bundle else
               list(args.data.glob("sharedassets*.assets")) + list(args.data.glob("level*"))
               + [args.data / "resources.assets"])
+    if args.bundle and args.search_other_assets:
+        assets += sorted(args.data.glob("sharedassets*.assets")) + sorted(args.data.glob("level*"))
     # Level files have no extension, while shared asset files do.
-    for asset in sorted(set(p for p in assets if p.is_file() and
-                            (args.bundle or not p.suffix or p.name.endswith(".assets")))):
+    for asset in dict.fromkeys(p for p in assets if p.is_file() and
+                               (p == args.bundle or not p.suffix or p.name.endswith(".assets"))):
         env = UnityPy.load(str(asset))
         for obj in env.objects:
             if obj.type.name != "AudioClip":

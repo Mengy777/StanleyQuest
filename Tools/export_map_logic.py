@@ -12,6 +12,8 @@ KINDS = {
     "FuncButton": "button", "ChoreographedScene": "scene", "EasyPortal": "portal",
     "LogicCase": "case", "MathCounter": "counter",
     "FuncBrush": "brush", "MoveLinear": "linear",
+    "TriggerChangelevel": "level", "TriggerTeleport": "teleport",
+    "TeleportDestination": "destination", "Tracktrain": "train", "PathTrack": "path",
 }
 
 
@@ -25,6 +27,8 @@ def main():
     p.add_argument("--unity-data", type=Path, required=True)
     p.add_argument("--map", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--level", type=int, default=3)
+    p.add_argument("--all-roots", action="store_true")
     args = p.parse_args()
     mono = args.unity_data / "MonoBleedingEdge/lib/mono/4.5"
     gen = TypeTreeGenerator("2019.4.33f1")
@@ -32,7 +36,7 @@ def main():
               mono/"Facades/netstandard.dll", *(args.unity_data/"Managed/UnityEngine").glob("*.dll")]:
         gen.load_dll(f.read_bytes())
     gen.load_local_dll_folder(str(args.data/"Managed"))
-    env = UnityPy.load(str(args.data/"level3"))
+    env = UnityPy.load(str(args.data/f"level{args.level}"))
     env.typetree_generator = gen
     objs = {o.path_id: o for o in env.objects}
     transforms = {o.path_id: o.read() for o in env.objects if o.type.name in ("Transform", "RectTransform")}
@@ -77,12 +81,17 @@ def main():
             if child.m_FileID == 0 and child.m_PathID in transforms:
                 visit(child.m_PathID, i)
 
-    for n in nodes:
-        if n["parent"] == -1:
-            candidates = roots[n["name"]]
-            if len(candidates) != 1:
-                raise ValueError("Ambiguous area " + n["name"])
-            visit(candidates[0], -1)
+    if args.all_roots:
+        for name, tid in sorted((name, tid) for name, ids in roots.items() for tid in ids
+                                if games[transforms[tid].m_GameObject.m_PathID].m_IsActive):
+            visit(tid, -1)
+    else:
+        for n in nodes:
+            if n["parent"] == -1:
+                candidates = roots[n["name"]]
+                if len(candidates) != 1:
+                    raise ValueError("Ambiguous area " + n["name"])
+                visit(candidates[0], -1)
     if len(ordered) != len(nodes):
         raise ValueError("Map and source node counts differ")
     index = {g: i for i, g in enumerate(ordered)}
@@ -91,6 +100,19 @@ def main():
         parent = n["parent"]
         paths.append((paths[parent] + "/" if parent >= 0 else "") + str(counts[parent]))
         counts[parent] += 1
+    def resolve_ref(ref):
+        obj = objs.get(ref.get("m_PathID")) if ref.get("m_FileID") == 0 else None
+        if obj is None:
+            return -1
+        if obj.type.name == "GameObject":
+            return index.get(obj.path_id, -1)
+        try:
+            go = (obj.parse_monobehaviour_head().m_GameObject if obj.type.name == "MonoBehaviour"
+                  else obj.read().m_GameObject)
+            return index.get(go.m_PathID, -1)
+        except Exception:
+            return -1
+
     components = {g: list(parts(games[g])) for g in ordered}
     entities, trees, by_go = [], {}, {}
     errors = Counter()
@@ -129,7 +151,7 @@ def main():
                 e["speed"] = float(t.get("speed", 0))
                 e["locked"] = bool(t.get("startLocked", False))
                 e["worldToLocal"] = bool(t.get("multiplyMoveDirectionWithTransformWorldToLocalMatrix", False))
-            elif kind == "trigger":
+            elif kind in ("trigger", "level", "teleport"):
                 # A compound trigger can place its colliders on child objects.
                 descendants = [j for j, path in enumerate(paths) if path.startswith(paths[i] + "/")]
                 for j in [i, *descendants]:
@@ -157,7 +179,21 @@ def main():
                                     size["xyz"[col.m_Direction]] = float(col.m_Height)
                         relative = paths[j][len(paths[i]) + 1:] if j != i else ""
                         e["shapes"].append(dict(path=relative, center=center, size=size))
-            elif kind == "scene":
+            if kind == "level":
+                e["destination"] = str(t.get("destination", ""))
+            if kind == "teleport":
+                e["target"] = resolve_ref(t.get("targetObj", {}))
+                e["orientationTarget"] = resolve_ref(t.get("orientationObj", {}))
+                e["useOrientation"] = bool(t.get("useOrientationAngles", False))
+            if kind == "train":
+                e["target"] = resolve_ref(t.get("firstTargetObject", {}))
+                e["speed"] = float(t.get("maxSpeed", 0))
+                e["initialSpeed"] = float(t.get("initialSpeed", 0))
+                e["velocityType"] = int(t.get("velocityType", 0))
+            elif kind == "path":
+                e["target"] = resolve_ref(t.get("nextPathTrack", {}))
+                e["speed"] = float(t.get("newSpeed", 0))
+            if kind == "scene":
                 for event in t.get("choreoEvents", []):
                     ref = event.get("Clip", {})
                     try:

@@ -38,6 +38,8 @@ def main():
     parser.add_argument("--root-names", nargs="*", default=[],
                         help="Additional exact root names, for areas sharing a number")
     parser.add_argument("--menu-pc", action="store_true", help="Export the original PC menu office background")
+    parser.add_argument("--level", type=int, default=3, help="Local Unity level file number")
+    parser.add_argument("--all-roots", action="store_true", help="Export all active roots of the selected level")
     parser.add_argument("--texture-size", type=int, default=2048, help="Maximum exported texture dimension")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
@@ -45,7 +47,9 @@ def main():
     textures.mkdir(exist_ok=True)
     lightmap_dir = args.output / "Lightmaps"
     lightmap_dir.mkdir(exist_ok=True)
-    env = UnityPy.load(str(args.data / ("level2" if args.menu_pc else "level3")))
+    if args.menu_pc and args.all_roots:
+        parser.error("--menu-pc and --all-roots cannot be combined")
+    env = UnityPy.load(str(args.data / ("level2" if args.menu_pc else f"level{args.level}")))
     readers = {o.path_id: o for o in env.objects}
     transforms, objects = {}, {}
     for obj in env.objects:
@@ -302,7 +306,12 @@ def main():
                 if child.m_FileID == 0 and child.m_PathID in transforms:
                     visit(child.m_PathID, index)
 
-        if args.menu_pc:
+        if args.all_roots:
+            roots = [(objects[t.m_GameObject.m_PathID].m_Name, tid) for tid, t in transforms.items()
+                     if not t.m_Father.m_PathID and objects[t.m_GameObject.m_PathID].m_IsActive]
+            for _, tid in sorted(roots):
+                visit(tid, -1)
+        elif args.menu_pc:
             names = ("Menu_StanleysOffice_DYNAMIC", "Menu_StanleysOffice_STATIC")
             roots = {objects[t.m_GameObject.m_PathID].m_Name: tid for tid, t in transforms.items()
                      if objects[t.m_GameObject.m_PathID].m_Name in names}

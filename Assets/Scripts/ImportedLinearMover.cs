@@ -16,6 +16,7 @@ namespace OfficeQuest
             closed = transform.localPosition;
             Vector3 direction = spec.moveDir;
             float distance = spec.distance;
+            bool childSized = false;
             if (Mathf.Approximately(distance, 0))
             {
                 var renderer = GetComponent<Renderer>();
@@ -31,12 +32,38 @@ namespace OfficeQuest
                                 world.Encapsulate(transform.TransformPoint(b.center + Vector3.Scale(b.extents, new Vector3(x, y, z))));
                     distance = Vector3.Scale(direction, world.size / Mathf.Max(.001f, mapScale)).magnitude;
                 }
+                if (distance == 0 && direction.sqrMagnitude > .001f)
+                {
+                    // Some authored movers contain the visible mesh on child objects.
+                    // Measure their extent along the motion axis in parent space.
+                    float min = float.PositiveInfinity, max = float.NegativeInfinity;
+                    Vector3 axis = direction.normalized;
+                    foreach (var child in GetComponentsInChildren<MeshFilter>(true))
+                    {
+                        if (child.sharedMesh == null) continue;
+                        Bounds bounds = child.sharedMesh.bounds;
+                        for (int x = -1; x <= 1; x += 2)
+                            for (int y = -1; y <= 1; y += 2)
+                                for (int z = -1; z <= 1; z += 2)
+                                {
+                                    Vector3 corner = child.transform.TransformPoint(bounds.center +
+                                        Vector3.Scale(bounds.extents, new Vector3(x, y, z)));
+                                    if (transform.parent != null) corner = transform.parent.InverseTransformPoint(corner);
+                                    float projected = Vector3.Dot(corner, axis);
+                                    min = Mathf.Min(min, projected); max = Mathf.Max(max, projected);
+                                }
+                    }
+                    if (max > min && !float.IsInfinity(max))
+                    { distance = max - min; childSized = true; }
+                }
             }
             if (spec.worldToLocal) direction = transform.InverseTransformVector(direction) * mapScale;
             open = closed + direction * (distance - spec.lip);
             initial = Mathf.Clamp01(spec.startPos);
             initialLock = spec.locked;
             initialSpeed = Mathf.Max(0, spec.speed);
+            if (childSized && spec.name == "bigdoor")
+                initialSpeed *= (open - closed).magnitude;
             ResetMover();
         }
 

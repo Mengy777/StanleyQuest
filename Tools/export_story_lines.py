@@ -144,6 +144,7 @@ def main():
     parser.add_argument("--language", default="ru")
     parser.add_argument("--extra", nargs="*", default=[], help="Additional narration IDs")
     parser.add_argument("--audio", type=Path, help="Decoded local narration WAV directory")
+    parser.add_argument("--allow-missing-audio", action="store_true", help="Keep available captions when a source clip is absent")
     args = parser.parse_args()
     entries = json.loads(args.story.read_text(encoding="utf8"))["entries"]
     wanted = {entry["cue"].casefold() for entry in entries if entry.get("action", "start") == "start"}
@@ -160,7 +161,7 @@ def main():
             if path.is_file():
                 with wave.open(str(path), "rb") as wav:
                     durations[key] = wav.getnframes() / wav.getframerate()
-        if len(durations) != len(wanted):
+        if len(durations) != len(wanted) and not args.allow_missing_audio:
             raise ValueError("Decoded narration is incomplete")
     else:
         durations = find_voice_durations(args.data, wanted)
@@ -178,7 +179,7 @@ def main():
             seconds = max(3.0, segments[-1]["start"] + len(segments[-1]["text"]) / 14.0 + 1.0,
                           sum(len(part["text"]) for part in segments) / 14.0 + 1.0)
         lines.append({"id": key, "seconds": seconds, "segments": fit_captions(segments, seconds)})
-    if len(lines) != len(wanted):
+    if len(lines) != len(wanted) and not args.allow_missing_audio:
         raise ValueError("Some requested subtitle terms are missing")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps({"lines": lines}, ensure_ascii=False, indent=2), encoding="utf8")

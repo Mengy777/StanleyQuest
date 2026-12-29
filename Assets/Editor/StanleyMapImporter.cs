@@ -12,6 +12,10 @@ public static class StanleyMapImporter
 {
     public const string Root = "Assets/ThirdPartyGameData/Map1";
     public const string ScenePath = Root + "/Map1VR.unity";
+    public const string Map2Root = "Assets/ThirdPartyGameData/Map2";
+    public const string Map2Scene = Map2Root + "/Map2VR.unity";
+    public const string Map3Root = "Assets/ThirdPartyGameData/Map3";
+    public const string Map3Scene = Map3Root + "/Map3VR.unity";
 
     [Serializable] private sealed class MapData
     {
@@ -94,7 +98,45 @@ public static class StanleyMapImporter
         Debug.Log("[StanleyMapImporter] Local Map 1 imported.");
     }
 
-    private static GameObject CreateGeometry(string rootPath, bool menu)
+    [MenuItem("StanleyQuest/Import local Map 2")]
+    public static void ImportMap2()
+    {
+        ImportAdditionalMap(2);
+    }
+
+    [MenuItem("StanleyQuest/Import local Freedom ending")]
+    public static void ImportMap3()
+    {
+        ImportAdditionalMap(3);
+    }
+
+    private static void ImportAdditionalMap(int number)
+    {
+        string root = number == 2 ? Map2Root : Map3Root;
+        string scenePath = number == 2 ? Map2Scene : Map3Scene;
+        if (!File.Exists(root + "/map.json") || !File.Exists(root + "/meshes.bytes"))
+            throw new FileNotFoundException("Export local Map " + number + " first.");
+        if (!Application.isBatchMode && !EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
+            throw new OperationCanceledException("Import canceled.");
+        AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+        var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+        var map = CreateGeometry(root, false, number);
+        // Map 2's info_player_start sits in an off-route reflectivity reference cube.
+        // The first elevator destination is the actual entrance to the playable route.
+        string spawnName = number == 2 ? "teleportdest1" : "info_player_start";
+        var spawn = map.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == spawnName);
+        if (spawn == null) throw new Exception("Map " + number + " spawn is missing.");
+        var player = new GameObject("VR player").AddComponent<OfficeBootstrap>();
+        Vector3 facing = Vector3.ProjectOnPlane(spawn.forward, Vector3.up);
+        if (facing.sqrMagnitude < .01f) facing = Vector3.Cross(spawn.right, Vector3.up);
+        Vector3 position = spawn.position + (number == 2 ? Vector3.up * .06f : Vector3.zero);
+        player.ConfigureImportedEnvironment(position, Quaternion.LookRotation(facing, Vector3.up).eulerAngles.y, number);
+        if (!EditorSceneManager.SaveScene(scene, scenePath)) throw new Exception("Could not save Map " + number);
+        AssetDatabase.SaveAssets();
+        Debug.Log("[StanleyMapImporter] Local Map " + number + " imported.");
+    }
+
+    private static GameObject CreateGeometry(string rootPath, bool menu, int mapNumber = 1)
     {
         string jsonPath = rootPath + "/map.json";
         string bankPath = rootPath + "/GeneratedMapAssets.asset";
@@ -102,7 +144,7 @@ public static class StanleyMapImporter
         if (data == null || data.meshes.Length == 0 || data.nodes.Length == 0)
             throw new InvalidDataException("Map data is empty.");
 
-        var logic = menu ? null : MapLogicData.Load();
+        var logic = menu ? null : MapLogicData.Load(mapNumber);
         if (!menu && logic?.entities == null)
             throw new FileNotFoundException("Export Map1Logic.json before importing Map 1.");
         var logicNodes = logic?.entities.ToDictionary(e => e.node);
@@ -218,12 +260,20 @@ public static class StanleyMapImporter
                 ? Resources.Load<Shader>("MapCursor") : shader;
             var material = new Material(surfaceShader) { name = "Map1 " + spec.name };
             material.color = spec.color;
+            if (mapNumber == 3 && spec.name == "Default-Material")
+                material.color = new Color(.22f, .25f, .27f);
             if (material.HasProperty("_Glossiness")) material.SetFloat("_Glossiness", 0.15f);
             if (!menu && material.HasProperty("_Emission"))
                 material.SetFloat("_Emission", spec.name.IndexOf("light_panel_mat", StringComparison.OrdinalIgnoreCase) >= 0 ? .35f
                     : spec.name.IndexOf("computerscreens", StringComparison.OrdinalIgnoreCase) >= 0 ? .3f : 0f);
             material.enableInstancing = true;
             if (material.HasProperty("_Mode")) ConfigureRenderMode(material, spec.mode, spec.cutoff);
+            // The outdoor cloud cards use texture alpha in the source scene.
+            if (mapNumber == 3 && spec.name.StartsWith("cloud", StringComparison.OrdinalIgnoreCase))
+            {
+                ConfigureRenderMode(material, 2, .5f);
+                material.SetInt("_Cull", (int)CullMode.Off);
+            }
             // The original window shader uses refraction and its own tint. Its
             // serialized _Color is white, so using it directly makes opaque panes.
             if (!menu && spec.mode >= 2 &&
@@ -251,7 +301,7 @@ public static class StanleyMapImporter
         AssetDatabase.AddObjectToAsset(fallback, bankPath);
         AssetDatabase.SaveAssets();
 
-        var root = new GameObject(menu ? "Original PC menu office" : "Map 1 local geometry");
+        var root = new GameObject(menu ? "Original PC menu office" : "Map " + mapNumber + " local geometry");
         // The source map's door height is about 1.11 units. Convert to human scale.
         root.transform.localScale = Vector3.one * 2f;
         var objects = new GameObject[data.nodes.Length];
@@ -268,12 +318,29 @@ public static class StanleyMapImporter
             obj.transform.localPosition = node.position;
             obj.transform.localRotation = node.rotation;
             obj.transform.localScale = node.scale;
+            // Replace the source's white backdrop with the Freedom sky.
+            if (mapNumber == 3 && node.materials != null && node.materials.Any(index => index >= 0 &&
+                index < data.materials.Length && data.materials[index].name == "whiteparadox_mat"))
+            {
+                obj.SetActive(false);
+                continue;
+            }
+            // A reflectivity calibration cube surrounds the Map 2 player start.
+            // It is an editor reference object and also has a solid collider.
+            if (mapNumber == 2 && node.name == "static world geo" && node.materials != null &&
+                node.materials.Any(index => index >= 0 && index < data.materials.Length &&
+                    data.materials[index].name == "reflectivity_20_mat"))
+            {
+                obj.SetActive(false);
+                continue;
+            }
             // The starting route remains resident. Other map sections can be
             // activated independently as the player approaches them.
             if (!menu && node.parent < 0 && node.name.StartsWith("Area_", StringComparison.Ordinal))
             {
                 string[] parts = node.name.Split('_');
-                if (parts.Length > 1 && int.TryParse(parts[1], out int area) && area > 6 && area != 27)
+                if (parts.Length > 1 && int.TryParse(parts[1], out int area) &&
+                    (mapNumber == 2 ? area > 1 : area > 6 && area != 27))
                     streamingAreas.Add(obj.transform);
             }
             // Alternate story states are activated by the original game's logic.
@@ -463,10 +530,18 @@ public static class StanleyMapImporter
         ValidateAndBuild();
     }
 
+    public static void ImportStoryMaps()
+    {
+        ImportMap2();
+        ImportMap3();
+        StoryRouteTest.Run();
+    }
+
     public static void ValidateAndBuild()
     {
         NarrativeTest.Run();
         MapLogicTest.Run();
+        StoryRouteTest.Run();
         EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
         StanleyQuestBuild.BuildStanleyQuestAndroid();
     }

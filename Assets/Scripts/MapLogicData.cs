@@ -16,11 +16,12 @@ namespace OfficeQuest
         }
         [Serializable] public sealed class Entity
         {
-            public int node, target;
-            public string path, name, kind;
-            public bool enabled, once, locked, usable, drawing, auto;
+            public int node, target, orientationTarget = -1;
+            public string path, name, kind, destination;
+            public bool enabled, once, locked, usable, drawing, auto, useOrientation;
             public float spawnAngle, openAngle, speed, resetDelay, minimum, maximum, value;
-            public float distance, startPos, lip;
+            public float distance, startPos, lip, initialSpeed;
+            public int velocityType;
             public bool worldToLocal;
             public Vector3 axis, moveDir;
             public Shape[] shapes;
@@ -28,9 +29,9 @@ namespace OfficeQuest
             public Link[] links;
         }
         public Entity[] entities;
-        public static MapLogicData Load()
+        public static MapLogicData Load(int mapNumber = 1)
         {
-            var asset = Resources.Load<TextAsset>("Story/Map1Logic");
+            var asset = Resources.Load<TextAsset>("Story/Map" + mapNumber + "Logic");
             return asset != null ? JsonUtility.FromJson<MapLogicData>(asset.text) : null;
         }
 

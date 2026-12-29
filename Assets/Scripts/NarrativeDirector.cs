@@ -66,7 +66,7 @@ namespace OfficeQuest
             "intro_2_00", "intro_2_01", "intro_2_02", "intro_2_03", "intro_2_04", "intro_2_05", "intro_2_06"
         };
 
-        public NarrativeDirector(Transform map, AudioSource voiceSource)
+        public NarrativeDirector(Transform map, AudioSource voiceSource, int mapNumber = 1)
         {
             this.map = map;
             voice = voiceSource;
@@ -86,13 +86,15 @@ namespace OfficeQuest
                     }
                 }
             }
-            var localLines = Resources.Load<TextAsset>("Story/Map1Lines");
-            if (localLines != null)
+            foreach (string resource in new[] { "Story/Map1Lines", "Story/Map2Lines", "Story/Map3Lines" })
             {
+                var localLines = Resources.Load<TextAsset>(resource);
+                if (localLines == null) continue;
                 var data = JsonUtility.FromJson<Lines>(localLines.text);
                 foreach (var line in data?.lines ?? Array.Empty<Line>())
                     if (!string.IsNullOrEmpty(line.id)) lines[line.id] = line;
             }
+            if (mapNumber != 1) return;
             var source = Resources.Load<TextAsset>("Story/Map1Story");
             if (source == null || map == null) return;
             var entries = JsonUtility.FromJson<MapEntries>(source.text);
@@ -125,6 +127,13 @@ namespace OfficeQuest
             started = true;
             remaining = 1.5f;
             foreach (string cue in Intro) Schedule(cue, 0, true);
+        }
+
+        // Scene transitions start the destination's own events without replaying the office intro.
+        public void BeginLevel()
+        {
+            started = true;
+            openingFinished = true;
         }
 
         public void OpeningFinished(bool skipped)
