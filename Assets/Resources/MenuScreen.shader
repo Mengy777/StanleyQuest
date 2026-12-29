@@ -22,7 +22,13 @@ Shader "OfficeQuest/MenuScreen"
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
                 o.pos = UnityObjectToClipPos(v.vertex); o.uv = v.uv; return o;
             }
-            fixed4 frag(v2f i) : SV_Target { return tex2D(_MainTex, float2(1 - i.uv.x, i.uv.y)); }
+            fixed4 frag(v2f i) : SV_Target
+            {
+                fixed4 c = tex2D(_MainTex, float2(1 - i.uv.x, i.uv.y));
+                float scan = .985 + .015 * sin(i.uv.y * 360 + _Time.y * 1.5);
+                c.rgb *= scan;
+                return c;
+            }
             ENDCG
         }
     }

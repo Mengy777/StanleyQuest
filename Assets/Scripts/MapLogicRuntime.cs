@@ -110,6 +110,15 @@ namespace OfficeQuest
                     node => states.TryGetValue(node, out var s) && s.spec.kind == "path" ? s.spec : null,
                     name => states.Values.FirstOrDefault(s => s.spec.kind == "path" && s.spec.name == name)?.spec.node ?? -1);
             }
+            // This frosted window occupies the same opening as the two moving
+            // panels. Its independent collider otherwise blocks the passage.
+            if (states.TryGetValue(5914, out var bossPanel) && bossPanel.spec.name == "bossofficedoor")
+            {
+                var window = MapLogicData.Resolve(root, "17/0/0/37");
+                if (window != null && window.name == "static world geo-window")
+                    bossPanel.mover.AttachCompanion(window);
+                else Debug.LogWarning("[MapLogic] Boss passage window was not found.");
+            }
             var key = states.Values.FirstOrDefault(s => s.spec.kind == "button" &&
                 s.transform.parent != null && s.transform.parent.name == "keypad" &&
                 s.spec.name.Length == 3 && s.spec.name.StartsWith("kb", StringComparison.Ordinal));

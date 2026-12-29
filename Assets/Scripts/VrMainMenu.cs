@@ -21,7 +21,12 @@ namespace OfficeQuest
         private Page page;
         private MenuBackdrop backdrop;
         private GameObject environment;
-        private Material backgroundMaterial;
+        private Transform consoleBase, miniature, menuRig, menuHead;
+        private Vector3 savedRigPosition;
+        private Quaternion savedRigRotation;
+        private float menuTurnCooldown;
+        private Renderer statusLight;
+        private Material statusMaterial, miniatureWall, miniatureScreen;
         public event Action RestartRequested;
         public bool IsOpen { get; private set; }
         public bool Subtitles { get; private set; } = true;
@@ -58,14 +63,25 @@ namespace OfficeQuest
 
         public void Open(Transform head)
         {
-            root.SetParent(head, false);
-            root.localPosition = Vector3.forward * 2.7f;
-            root.localRotation = Quaternion.identity;
-            root.localScale = Vector3.one * 1.4f;
+            menuHead = head;
+            menuRig = head.parent;
+            if (menuRig != null)
+            {
+                savedRigPosition = menuRig.position;
+                savedRigRotation = menuRig.rotation;
+            }
+            menuTurnCooldown = 0;
+            Vector3 forward = Vector3.ProjectOnPlane(head.forward, Vector3.up).normalized;
+            if (forward.sqrMagnitude < .5f) forward = Vector3.forward;
+            Quaternion facing = Quaternion.LookRotation(forward, Vector3.up);
+            root.SetParent(null, false);
+            root.SetPositionAndRotation(head.position + facing * new Vector3(.42f, -.20f, 1.8f), facing);
+            root.localScale = Vector3.one * .4f;
+            MakeConsole(head);
             IsOpen = true;
             page = Page.Main;
             if (environment != null) environment.SetActive(false);
-            if (backdrop != null) backdrop.Show();
+            if (backdrop != null) backdrop.ShowRoom(head);
             root.gameObject.SetActive(true);
             Draw();
             Cursor.lockState = CursorLockMode.None;
@@ -74,6 +90,7 @@ namespace OfficeQuest
         public void Close()
         {
             IsOpen = false;
+            if (menuRig != null) SetMenuRigPose(savedRigPosition, savedRigRotation);
             hovered = null;
             root.gameObject.SetActive(false);
             root.SetParent(null, true);
@@ -84,7 +101,155 @@ namespace OfficeQuest
         private void OnDestroy()
         {
             if (root != null) Destroy(root.gameObject);
-            if (backgroundMaterial != null) Destroy(backgroundMaterial);
+            if (statusMaterial != null) Destroy(statusMaterial);
+            if (miniatureWall != null) Destroy(miniatureWall);
+            if (miniatureScreen != null) Destroy(miniatureScreen);
+        }
+
+        private void SetMenuRigPose(Vector3 position, Quaternion rotation)
+        {
+            var controller = menuRig.GetComponent<CharacterController>();
+            bool enabled = controller != null && controller.enabled;
+            if (enabled) controller.enabled = false;
+            menuRig.SetPositionAndRotation(position, rotation);
+            if (enabled) controller.enabled = true;
+        }
+
+        public void Navigate(Vector2 move, Vector2 turn, float dt)
+        {
+            if (!IsOpen || menuRig == null || menuHead == null) return;
+            menuTurnCooldown = Mathf.Max(0, menuTurnCooldown - dt);
+            Vector3 forward = Vector3.ProjectOnPlane(menuHead.forward, Vector3.up).normalized;
+            if (forward.sqrMagnitude < .5f) forward = menuRig.forward;
+            Vector3 right = Vector3.Cross(Vector3.up, forward);
+            Vector3 motion = Vector3.ClampMagnitude(forward * move.y + right * move.x, 1) * (1.2f * dt);
+            Vector3 offset = Vector3.ProjectOnPlane(menuRig.position + motion - savedRigPosition, Vector3.up);
+            if (offset.magnitude > 1.4f) motion = savedRigPosition + offset.normalized * 1.4f - menuRig.position;
+            Vector3 position = menuRig.position + motion;
+            Quaternion rotation = menuRig.rotation;
+            float angle = 0;
+            if (SmoothTurn && Mathf.Abs(turn.x) > .18f)
+                angle = Mathf.Sign(turn.x) * Mathf.InverseLerp(.18f, 1, Mathf.Abs(turn.x)) * 90 * dt;
+            else if (!SmoothTurn && Mathf.Abs(turn.x) > .7f && menuTurnCooldown <= 0)
+            { angle = Mathf.Sign(turn.x) * TurnAngle; menuTurnCooldown = .35f; }
+            if (angle != 0)
+            {
+                Quaternion spin = Quaternion.AngleAxis(angle, Vector3.up);
+                position = menuHead.position + spin * (position - menuHead.position);
+                rotation = spin * rotation;
+            }
+            if (motion.sqrMagnitude > .00000001f || angle != 0) SetMenuRigPose(position, rotation);
+        }
+
+        private static VrText MenuText(Transform parent, Vector3 pos, float width, float height,
+            Color color, bool left = false, int lines = 1, bool wrap = true, bool display = false)
+        {
+            return VrText.Create(parent, pos, width, height, color, left, lines, wrap, display, true);
+        }
+
+        private static MeshRenderer MenuSurface(Transform parent, Vector3 pos, float width, float height,
+            string color, int layer = 0)
+        {
+            return VrSurface.Create(parent, pos, width, height, color, layer, true);
+        }
+
+        private void MakeConsole(Transform head)
+        {
+            if (consoleBase != null) { consoleBase.gameObject.SetActive(false); Destroy(consoleBase.gameObject); }
+            consoleBase = new GameObject("Menu console stand").transform;
+            consoleBase.SetParent(root, false);
+            var material = Resources.Load<Shader>("HandSkin");
+            if (statusMaterial == null)
+            {
+                statusMaterial = new Material(material);
+                statusMaterial.SetColor("_Tint", new Color(.12f, .16f, .19f));
+                statusMaterial.SetFloat("_Smoothness", .35f);
+            }
+            MakePart("Console enclosure", new Vector3(0, 0, .08f),
+                new Vector3(2.76f, 1.60f, .15f), statusMaterial);
+            float floor = head.parent != null ? head.parent.position.y : head.position.y - 1.65f;
+            float height = Mathf.Max(.4f, (root.position.y - floor) / .4f);
+            MakePart("Console support", new Vector3(0, -height / 2 - .25f, .12f),
+                new Vector3(.22f, height - .5f, .22f), statusMaterial);
+            MakePart("Console foot", new Vector3(0, -height + .045f, .12f),
+                new Vector3(1.30f, .09f, .68f), statusMaterial);
+            var lamp = MenuSurface(consoleBase, new Vector3(1.22f, .65f, -.012f), .075f, .075f, "F4DE23FF", 2);
+            statusLight = lamp;
+            CreateMiniature();
+            var lightObject = new GameObject("Console light");
+            lightObject.transform.SetParent(consoleBase, false);
+            lightObject.transform.localPosition = new Vector3(0, 1.1f, -.9f);
+            var light = lightObject.AddComponent<Light>();
+            light.type = LightType.Point;
+            light.color = new Color(.78f, .86f, 1f);
+            light.intensity = 1.1f;
+            light.range = 2.5f;
+            light.shadows = LightShadows.None;
+            light.cullingMask = 1;
+        }
+
+        private void CreateMiniature()
+        {
+            var shader = Resources.Load<Shader>("HandSkin");
+            if (miniatureWall == null)
+            {
+                miniatureWall = new Material(shader);
+                miniatureWall.SetColor("_Tint", new Color(.52f, .58f, .62f));
+                miniatureScreen = new Material(shader);
+                miniatureScreen.SetColor("_Tint", new Color(.95f, .76f, .12f));
+            }
+            miniature = new GameObject("Rotating office model").transform;
+            miniature.SetParent(consoleBase, false);
+            miniature.localPosition = new Vector3(.78f, -.02f, -.41f);
+            MiniPart("Display base", PrimitiveType.Cylinder, new Vector3(0, -.30f, 0),
+                new Vector3(.70f, .025f, .70f), statusMaterial);
+            MiniPart("Office floor", PrimitiveType.Cube, new Vector3(0, -.24f, 0),
+                new Vector3(.50f, .035f, .50f), miniatureWall);
+            MiniPart("Back wall", PrimitiveType.Cube, new Vector3(0, -.015f, .24f),
+                new Vector3(.50f, .45f, .025f), miniatureWall);
+            MiniPart("Side wall", PrimitiveType.Cube, new Vector3(-.24f, -.015f, 0),
+                new Vector3(.025f, .45f, .50f), miniatureWall);
+            MiniPart("Desk", PrimitiveType.Cube, new Vector3(.02f, -.10f, .08f),
+                new Vector3(.36f, .035f, .19f), statusMaterial);
+            MiniPart("Desk support", PrimitiveType.Cube, new Vector3(.02f, -.17f, .08f),
+                new Vector3(.24f, .13f, .13f), statusMaterial);
+            MiniPart("Monitor", PrimitiveType.Cube, new Vector3(.02f, -.015f, .12f),
+                new Vector3(.16f, .12f, .06f), statusMaterial);
+            MiniPart("Monitor screen", PrimitiveType.Cube, new Vector3(.02f, -.01f, .086f),
+                new Vector3(.13f, .085f, .009f), miniatureScreen);
+        }
+
+        private void MiniPart(string name, PrimitiveType type, Vector3 pos, Vector3 size, Material material)
+        {
+            var part = GameObject.CreatePrimitive(type);
+            part.name = name;
+            part.transform.SetParent(miniature, false);
+            part.transform.localPosition = pos;
+            part.transform.localScale = size;
+            Destroy(part.GetComponent<Collider>());
+            part.GetComponent<Renderer>().sharedMaterial = material;
+        }
+
+        private void MakePart(string name, Vector3 position, Vector3 size, Material material)
+        {
+            var part = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            part.name = name;
+            part.transform.SetParent(consoleBase, false);
+            part.transform.localPosition = position;
+            part.transform.localScale = size;
+            Destroy(part.GetComponent<Collider>());
+            part.GetComponent<Renderer>().sharedMaterial = material;
+        }
+
+        private void Update()
+        {
+            if (!IsOpen || statusLight == null) return;
+            // Animate the indicator without moving the interaction plane.
+            float pulse = .88f + .12f * Mathf.Sin(Time.unscaledTime * 2.2f);
+            statusLight.transform.localScale = new Vector3(.075f * pulse, .075f * pulse, 1);
+            if (miniature != null)
+                miniature.localRotation = Quaternion.Euler(18, 0, 0) *
+                    Quaternion.Euler(0, Time.unscaledTime * 12f, 0);
         }
 
         private void Draw()
@@ -93,19 +258,13 @@ namespace OfficeQuest
             content = new GameObject("Menu content").transform;
             content.SetParent(root, false);
             buttons.Clear(); hovered = null;
-            var background = VrSurface.Create(content, Vector3.zero, 2.6f, 1.4625f, "263441FF");
-            if (backdrop != null && backdrop.DisplayTexture != null)
-            {
-                if (backgroundMaterial == null) backgroundMaterial = new Material(Resources.Load<Shader>("VrPanel"));
-                backgroundMaterial.SetColor("_Color", Color.white);
-                backgroundMaterial.mainTexture = backdrop.DisplayTexture;
-                backgroundMaterial.renderQueue = 4000;
-                background.sharedMaterial = backgroundMaterial;
-            }
-            var intro = VrText.Create(content, new Vector3(-.57f, .575f, -.012f), 1.30f, .11f,
+            if (miniature != null) miniature.gameObject.SetActive(page == Page.Main);
+            MenuSurface(content, Vector3.zero, 2.6f, 1.4625f, "182735FF");
+            MenuSurface(content, new Vector3(-.57f, .685f, -.004f), 1.30f, .018f, "F4DE23FF", 1);
+            var intro = MenuText(content, new Vector3(-.57f, .575f, -.012f), 1.30f, .11f,
                 Color.white, true, 1, false, true);
             intro.SetText("You are playing");
-            var title = VrText.Create(content, new Vector3(-.57f, .335f, -.012f), 1.30f, .32f,
+            var title = MenuText(content, new Vector3(-.57f, .335f, -.012f), 1.30f, .32f,
                 Color.white, true, 2, false, true);
             title.SetText("THE STANLEY PARABLE:\nULTRA DELUXE");
             if (page == Page.Main)
@@ -146,7 +305,7 @@ namespace OfficeQuest
                 { if (editLeft) leftCalibration = default; else rightCalibration = default; SaveSettings(); Draw(); });
                 AddButton(-.508f, "Пропорции тела", () => { page = Page.Body; Draw(); });
                 AddButton(-.606f, "Назад", () => { page = Page.Settings; Draw(); });
-                var values = VrText.Create(content, new Vector3(.43f, -.22f, -.014f), 1.1f, .24f, Color.white, true, 3);
+                var values = MenuText(content, new Vector3(.43f, -.22f, -.014f), 1.1f, .24f, Color.white, true, 3);
                 HandCalibration c = GetCalibration(editLeft);
                 values.SetText("Позиция, мм\n" + FormatVector(c.position * 1000f) +
                     "\nПоворот, °\n" + FormatVector(c.euler));
@@ -155,9 +314,9 @@ namespace OfficeQuest
             {
                 AddButton(.07f, FloorTracking ? "Измерить стоя" : "Нет трекинга пола", () =>
                 {
-                    if (FloorTracking && root.parent != null)
+                    if (FloorTracking && menuHead != null)
                     {
-                        AvatarScale = Mathf.Clamp(root.parent.localPosition.y / 1.65f, .85f, 1.15f);
+                        AvatarScale = Mathf.Clamp(menuHead.localPosition.y / 1.65f, .85f, 1.15f);
                         SaveSettings(); Draw();
                     }
                 });
@@ -165,14 +324,14 @@ namespace OfficeQuest
                 AddButton(-.19f, "Мельче", () => { AvatarScale = Mathf.Max(.85f, AvatarScale - .02f); SaveSettings(); Draw(); });
                 AddButton(-.32f, "Сбросить", () => { AvatarScale = 1f; SaveSettings(); Draw(); });
                 AddButton(-.45f, "Назад", () => { page = Page.Hands; Draw(); });
-                var value = VrText.Create(content, new Vector3(.43f, -.22f, -.014f), 1.1f, .24f, Color.white, true, 2);
+                var value = MenuText(content, new Vector3(.43f, -.22f, -.014f), 1.1f, .24f, Color.white, true, 2);
                 value.SetText("Масштаб тела\n" + Mathf.RoundToInt(AvatarScale * 100) + "%");
             }
             else
             {
-                var credit = VrText.Create(content, new Vector3(-.48f, -.12f, -.012f), 1.54f, .12f, Color.white, true, 2);
+                var credit = MenuText(content, new Vector3(-.48f, -.12f, -.012f), 1.54f, .12f, Color.white, true, 2);
                 credit.SetText("StanleyQuest · Неофициальный VR-порт");
-                var creator = VrText.Create(content, new Vector3(-.48f, -.28f, -.012f), 1.54f, .075f, Color.white, true);
+                var creator = MenuText(content, new Vector3(-.48f, -.28f, -.012f), 1.54f, .075f, Color.white, true);
                 creator.SetText("@BudanovPrime");
                 AddButton(-.55f, "Back", () => { page = Page.Main; Draw(); });
             }
@@ -185,9 +344,9 @@ namespace OfficeQuest
             float width = page == Page.Main ? .64f : .78f;
             float height = page == Page.Main ? .12f : (page == Page.Hands || page == Page.Body) ? .084f : .10f;
             var button = new Button { rect = new Rect(x - width / 2, y - height / 2, width, height), action = action };
-            button.background = VrSurface.Create(content, new Vector3(x, y, -.005f), width, height, "F4DE23FF", 2);
+            button.background = MenuSurface(content, new Vector3(x, y, -.005f), width, height, "F4DE23FF", 2);
             button.background.gameObject.SetActive(false);
-            button.label = VrText.Create(content, new Vector3(x + .025f, y, -.014f), width - .10f, (page == Page.Hands || page == Page.Body) ? .053f : .072f,
+            button.label = MenuText(content, new Vector3(x + .025f, y, -.014f), width - .10f, (page == Page.Hands || page == Page.Body) ? .053f : .072f,
                 Color.white, true, 1, false, page == Page.Main);
             button.label.SetText(label);
             buttons.Add(button);

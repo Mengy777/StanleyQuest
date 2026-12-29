@@ -1,12 +1,11 @@
 using UnityEngine;
-using UnityEngine.Rendering;
 
 namespace OfficeQuest
 {
     // The original map exposes ten button colliders but no rendered input buffer.
     public sealed class BossKeypad
     {
-        private readonly TextMesh display;
+        private readonly VrText display;
         private string digits = "";
         private float clearAt = -1;
         public bool Solved { get; private set; }
@@ -14,21 +13,10 @@ namespace OfficeQuest
 
         public BossKeypad(Transform panel)
         {
-            var obj = new GameObject("Keypad readout");
-            obj.transform.SetParent(panel, false);
-            obj.transform.localPosition = new Vector3(0, -.0215f, .075f);
-            // TextMesh faces its local -Z. The keypad face points along -Y.
-            obj.transform.localRotation = Quaternion.LookRotation(Vector3.up, Vector3.forward);
-            display = obj.AddComponent<TextMesh>();
-            display.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            display.GetComponent<MeshRenderer>().sharedMaterial = display.font.material;
-            display.fontSize = 64;
-            display.characterSize = .021f;
-            display.anchor = TextAnchor.MiddleCenter;
-            display.alignment = TextAlignment.Center;
-            display.color = new Color(.48f, 1f, .39f);
-            display.GetComponent<MeshRenderer>().shadowCastingMode = ShadowCastingMode.Off;
-            display.GetComponent<MeshRenderer>().receiveShadows = false;
+            // Use bounded world-space glyphs instead of TextMesh character sizes.
+            display = VrText.Create(panel, new Vector3(0, -.022f, .075f), .075f, .018f,
+                new Color(.48f, 1f, .39f), false, 1, false, false, true);
+            display.transform.localRotation = Quaternion.LookRotation(Vector3.up, Vector3.forward);
             Refresh();
         }
 
@@ -59,8 +47,8 @@ namespace OfficeQuest
         private void Refresh()
         {
             if (display == null) return;
-            display.text = digits.PadRight(4, '-');
-            display.color = clearAt >= 0 ? new Color(1f, .31f, .20f) : new Color(.48f, 1f, .39f);
+            display.SetText(digits.PadRight(4, '-'));
+            display.SetColor(clearAt >= 0 ? new Color(1f, .31f, .20f) : new Color(.48f, 1f, .39f));
         }
     }
 }

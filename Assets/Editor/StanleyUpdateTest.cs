@@ -50,13 +50,28 @@ public static class StanleyUpdateTest
         var door = data.entities.First(e => e.name == "bossofficedoor");
         var doorTransform = MapLogicData.Resolve(root, door.path);
         var mover = doorTransform.GetComponent<ImportedLinearMover>();
+        var second = data.entities.First(e => e.name == "bossofficedoor2");
+        var secondTransform = MapLogicData.Resolve(root, second.path);
+        var secondMover = secondTransform.GetComponent<ImportedLinearMover>();
+        var window = MapLogicData.Resolve(root, "17/0/0/37");
+        Check(window != null && window.GetComponent<Collider>() != null, "Passage glass collider missing");
         Vector3 before = doorTransform.localPosition;
+        Vector3 secondBefore = secondTransform.localPosition;
+        Vector3 glassBefore = window.position, panelBefore = doorTransform.position;
         foreach (char digit in "2845")
             logic.Press(data.entities.First(e => e.name == "kb" + digit).node);
+        logic.Tick(Vector3.one * 10000, .7f); // Deliver the delayed second panel.
         mover.Advance(10);
+        secondMover.Advance(10);
         narrative.Tick(Vector3.one * 10000, .01f);
         Check(narrative.ActiveCue.StartsWith("boss_success_"), "Success narration missing");
-        Check(Vector3.Distance(before, doorTransform.localPosition) > .01f, "Secret passage did not move");
+        Check(Vector3.Distance(before, doorTransform.localPosition) > 3f, "First passage panel did not clear");
+        Check(Vector3.Distance(secondBefore, secondTransform.localPosition) > 3f, "Second passage panel did not clear");
+        Check(Vector3.Distance(window.position - glassBefore, doorTransform.position - panelBefore) < .001f,
+            "Glass collider did not follow the panel");
+        Physics.SyncTransforms();
+        var glass = window.GetComponent<Collider>();
+        Check(Vector3.Distance(glass.bounds.center, glassBefore) > 2f, "Glass collider still blocks the opening");
         logic.Dispose();
         UnityEngine.Object.DestroyImmediate(voice);
         Debug.Log("[StanleyUpdateTest] PASS: keypad, boss narration and passage.");

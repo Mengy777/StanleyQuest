@@ -10,6 +10,25 @@ namespace OfficeQuest
         private Vector3 closed, open;
         private float current, target, initial, speed, initialSpeed;
         private bool initialLock, locked, enabledForMotion;
+        private Transform companion;
+        private Vector3 companionAtClosed;
+
+        // A separate glass mesh can share a moving panel without changing map paths.
+        public void AttachCompanion(Transform item)
+        {
+            if (item == null) return;
+            companion = item;
+            companionAtClosed = transform.parent != null
+                ? transform.parent.InverseTransformPoint(item.position) - (transform.localPosition - closed)
+                : item.position - (transform.localPosition - closed);
+        }
+
+        private void UpdateCompanion()
+        {
+            if (companion == null) return;
+            Vector3 point = companionAtClosed + transform.localPosition - closed;
+            companion.position = transform.parent != null ? transform.parent.TransformPoint(point) : point;
+        }
 
         public void Configure(MapLogicData.Entity spec, float mapScale)
         {
@@ -74,6 +93,7 @@ namespace OfficeQuest
             speed = initialSpeed;
             enabledForMotion = true;
             transform.localPosition = Vector3.Lerp(closed, open, current);
+            UpdateCompanion();
         }
 
         public void Input(int input, string parameter)
@@ -98,6 +118,7 @@ namespace OfficeQuest
             if (!enabledForMotion || speed <= 0 || Mathf.Approximately(current, target)) return;
             Vector3 destination = Vector3.Lerp(closed, open, target);
             transform.localPosition = Vector3.MoveTowards(transform.localPosition, destination, speed * Mathf.Max(0, dt));
+            UpdateCompanion();
             Vector3 delta = open - closed;
             current = delta.sqrMagnitude > .000001f
                 ? Mathf.Clamp01(Vector3.Dot(transform.localPosition - closed, delta) / delta.sqrMagnitude) : target;

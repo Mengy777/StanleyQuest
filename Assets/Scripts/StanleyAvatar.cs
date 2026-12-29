@@ -79,6 +79,8 @@ namespace OfficeQuest
             bodyMaterial.SetFloat("_Smoothness", .18f);
             faceMaterial = new Material(shader) { name = "Stanley face" };
             faceMaterial.SetTexture("_MainTex", Resources.Load<Texture2D>("StanleyAvatar/Face"));
+            faceMaterial.SetTexture("_BumpMap", Resources.Load<Texture2D>("StanleyAvatar/FaceNormal"));
+            faceMaterial.SetFloat("_Smoothness", .24f);
             bodyMaterial.SetTexture("_BumpMap", Resources.Load<Texture2D>("StanleyAvatar/BodyNormal"));
             var renderer = root.gameObject.AddComponent<SkinnedMeshRenderer>();
             renderer.sharedMesh = mesh; renderer.bones = bones; renderer.rootBone = root;
@@ -132,6 +134,14 @@ namespace OfficeQuest
         public void Arm(bool left, Vector3 shoulder, Vector3 elbow, Transform wrist)
         {
             int upper = left ? 21 : 8, fore = left ? 22 : 9, hand = left ? 23 : 10;
+            int clavicle = left ? 20 : 7;
+            Vector3 shoulderRest = root.TransformPoint(rest[upper]);
+            Vector3 clavicleRest = root.TransformPoint(rest[clavicle]);
+            Vector3 follow = Vector3.ClampMagnitude(shoulder - shoulderRest, .12f * scale) * .65f;
+            Vector3 clavicleEnd = shoulderRest + follow;
+            Quaternion clavicleRotation = Quaternion.FromToRotation(
+                shoulderRest - clavicleRest, clavicleEnd - clavicleRest) * root.rotation;
+            bones[clavicle].SetPositionAndRotation(clavicleRest, clavicleRotation);
             Segment(upper, fore, shoulder, elbow);
             Quaternion foreRotation = Segment(fore, hand, elbow, wrist.position);
             Quaternion handRotation = wrist.rotation * Quaternion.Inverse(handFrames[left ? 1 : 0]);
@@ -164,7 +174,8 @@ namespace OfficeQuest
                 Transform p = bones[parent];
                 Quaternion parentDelta = p.rotation;
                 Vector3 position = p.position + parentDelta * ((rest[i] - rest[parent]) * scale);
-                Quaternion rotation = parentDelta * Quaternion.AngleAxis((left ? 1 : -1) * bend, axis);
+                float jointBend = bend * (j == 0 ? .82f : j == 1 ? 1f : .62f);
+                Quaternion rotation = parentDelta * Quaternion.AngleAxis((left ? 1 : -1) * jointBend, axis);
                 bones[i].SetPositionAndRotation(position, rotation);
                 parent = i;
             }

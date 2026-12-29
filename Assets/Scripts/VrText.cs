@@ -10,6 +10,7 @@ namespace OfficeQuest
     {
         private const int FontSize = 64;
         private static readonly Dictionary<Font, Material> glyphMaterials = new Dictionary<Font, Material>();
+        private static readonly Dictionary<Font, Material> worldGlyphMaterials = new Dictionary<Font, Material>();
         private static readonly HashSet<Font> preparedFonts = new HashSet<Font>();
         private Font font;
         private Mesh mesh;
@@ -22,7 +23,7 @@ namespace OfficeQuest
         private string value = "";
 
         public static VrText Create(Transform parent, Vector3 position, float width, float height,
-            Color color, bool leftAligned = false, int maxLines = 1, bool autoWrap = true, bool displayFont = false)
+            Color color, bool leftAligned = false, int maxLines = 1, bool autoWrap = true, bool displayFont = false, bool world = false)
         {
             var obj = new GameObject("VR text");
             obj.transform.SetParent(parent, false);
@@ -41,10 +42,12 @@ namespace OfficeQuest
             text.mesh = new Mesh { name = "VR glyphs" };
             obj.AddComponent<MeshFilter>().sharedMesh = text.mesh;
             text.meshRenderer = obj.AddComponent<MeshRenderer>();
-            if (!glyphMaterials.TryGetValue(text.font, out Material glyphMaterial))
+            var materials = world ? worldGlyphMaterials : glyphMaterials;
+            if (!materials.TryGetValue(text.font, out Material glyphMaterial) || glyphMaterial == null)
             {
-                glyphMaterial = new Material(Resources.Load<Shader>("VrGlyph"));
-                glyphMaterials.Add(text.font, glyphMaterial);
+                glyphMaterial = new Material(Resources.Load<Shader>(world ? "VrWorldGlyph" : "VrGlyph"));
+                glyphMaterial.hideFlags = HideFlags.HideAndDontSave;
+                materials[text.font] = glyphMaterial;
             }
             glyphMaterial.mainTexture = text.font.material.mainTexture;
             text.meshRenderer.sharedMaterial = glyphMaterial;
@@ -83,7 +86,11 @@ namespace OfficeQuest
 
         private void OnEnable() => Font.textureRebuilt += FontRebuilt;
         private void OnDisable() => Font.textureRebuilt -= FontRebuilt;
-        private void OnDestroy() { if (mesh != null) Destroy(mesh); }
+        private void OnDestroy()
+        {
+            if (mesh == null) return;
+            if (Application.isPlaying) Destroy(mesh); else DestroyImmediate(mesh);
+        }
         private void FontRebuilt(Font rebuilt) { if (rebuilt == font) dirty = true; }
         private void LateUpdate() { if (dirty && font != null && mesh != null) Rebuild(); }
 

@@ -312,6 +312,7 @@ namespace OfficeQuest
                 if (rightTracked) ApplyPose(right, rightGrip);
                 left.TryGetFeatureValue(CommonUsages.primary2DAxis, out movement);
                 right.TryGetFeatureValue(CommonUsages.primary2DAxis, out Vector2 turn);
+                if (menu != null && menu.IsOpen) menu.Navigate(movement, turn, Time.unscaledDeltaTime);
                 turnCooldown -= Time.deltaTime;
                 if (Mathf.Abs(turn.x) < 0.3f) turnCooldown = 0;
                 if ((menu == null || !menu.IsOpen) && menu != null && menu.SmoothTurn && Mathf.Abs(turn.x) > .18f)

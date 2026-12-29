@@ -15,19 +15,20 @@ namespace OfficeQuest
             return color;
         }
 
-        public static Material MaterialFor(string hex, int layer = 0)
+        public static Material MaterialFor(string hex, int layer = 0, bool world = false)
         {
-            string key = hex + "/" + layer;
-            if (materials.TryGetValue(key, out Material material)) return material;
-            material = new Material(Resources.Load<Shader>("VrPanel"));
+            string key = hex + "/" + layer + "/" + world;
+            if (materials.TryGetValue(key, out Material material) && material != null) return material;
+            material = new Material(Resources.Load<Shader>(world ? "VrWorldPanel" : "VrPanel"));
             material.SetColor("_Color", ColorOf(hex));
-            material.renderQueue = 4000 + layer;
-            materials.Add(key, material);
+            material.renderQueue = (world ? 3000 : 4000) + layer;
+            material.hideFlags = HideFlags.HideAndDontSave;
+            materials[key] = material;
             return material;
         }
 
         public static MeshRenderer Create(Transform parent, Vector3 position, float width, float height,
-            string color, int layer = 0)
+            string color, int layer = 0, bool world = false)
         {
             if (quad == null)
             {
@@ -44,7 +45,7 @@ namespace OfficeQuest
             obj.transform.localScale = new Vector3(width, height, 1);
             obj.AddComponent<MeshFilter>().sharedMesh = quad;
             var renderer = obj.AddComponent<MeshRenderer>();
-            renderer.sharedMaterial = MaterialFor(color, layer);
+            renderer.sharedMaterial = MaterialFor(color, layer, world);
             renderer.shadowCastingMode = ShadowCastingMode.Off;
             renderer.receiveShadows = false;
             return renderer;

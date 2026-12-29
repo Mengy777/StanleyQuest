@@ -12,6 +12,9 @@ namespace OfficeQuest
         private RenderTexture first, second, raw;
         private Material screenMaterial, gradeMaterial;
         private Camera overlay;
+        private Vector3 originalPosition;
+        private Quaternion originalRotation = Quaternion.identity;
+        private Camera roomViewer;
         public Texture DisplayTexture { get; private set; }
         private static MenuBackdrop shared;
 
@@ -31,6 +34,8 @@ namespace OfficeQuest
 
         public void Configure()
         {
+            originalPosition = transform.position;
+            originalRotation = transform.rotation;
             foreach (var r in GetComponentsInChildren<Renderer>(true))
                 if (r.name == "recursive screen") recursiveScreen = r;
             var cameraObject = new GameObject("Original PC menu camera");
@@ -127,7 +132,36 @@ namespace OfficeQuest
             text.BuildNow();
         }
 
-        public void Hide() => gameObject.SetActive(false);
+        // Place the actual stereo office around the player. The camera stays free to move.
+        public void ShowRoom(Transform head)
+        {
+            if (head == null || capture == null) return;
+            gameObject.SetActive(true);
+            // Capture the monitor once, then keep the room and screen in stereo.
+            if (DisplayTexture == null) Show(true);
+            Vector3 sourcePosition = capture.transform.localPosition;
+            Vector3 sourceForward = Vector3.ProjectOnPlane(
+                transform.InverseTransformDirection(capture.transform.forward), Vector3.up).normalized;
+            Vector3 look = Vector3.ProjectOnPlane(head.forward, Vector3.up).normalized;
+            if (look.sqrMagnitude < .5f) look = Vector3.forward;
+            if (sourceForward.sqrMagnitude < .5f) sourceForward = Vector3.forward;
+            Quaternion yaw = Quaternion.LookRotation(look, Vector3.up) *
+                Quaternion.Inverse(Quaternion.LookRotation(sourceForward, Vector3.up));
+            transform.rotation = yaw;
+            Vector3 offset = yaw * Vector3.Scale(sourcePosition, transform.localScale);
+            float floor = head.parent != null ? head.parent.position.y : head.position.y - 1.65f;
+            transform.position = new Vector3(head.position.x - offset.x, floor, head.position.z - offset.z);
+            roomViewer = head.GetComponent<Camera>();
+            if (roomViewer != null) roomViewer.cullingMask |= 1 << Layer;
+        }
+
+        public void Hide()
+        {
+            if (roomViewer != null) roomViewer.cullingMask &= ~(1 << Layer);
+            roomViewer = null;
+            gameObject.SetActive(false);
+            transform.SetPositionAndRotation(originalPosition, originalRotation);
+        }
 
         private void OnDestroy()
         {
