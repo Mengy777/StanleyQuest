@@ -9,6 +9,9 @@ namespace OfficeQuest
     {
         public event Action<int> Passed;
         public bool GateIsOpen => gate != null && gateProgress >= .9f;
+        public bool MonitorCabinOpen => monitorCabin != null && monitorCabin.IsOpen;
+        public bool WaitingForBoarding => waitingForBoarding && !closingForDeparture;
+        public bool AtMonitorDestination => monitorCabin != null && next < 0 && speed <= 0 && monitorCabin.IsOpen;
         private MapLogicData.Entity spec;
         private Func<int, Transform> resolve;
         private Func<int, MapLogicData.Entity> path;
@@ -20,6 +23,8 @@ namespace OfficeQuest
         private Vector3 gateClosed;
         private float gateProgress;
         private bool gateOpening;
+        private MonitorElevatorCabin monitorCabin;
+        private bool waitingForBoarding, closingForDeparture;
 
         public void Configure(MapLogicData.Entity source, float mapScale, Func<int, Transform> resolveNode,
             Func<int, MapLogicData.Entity> resolvePath, Func<string, int> lookupPath)
@@ -30,6 +35,7 @@ namespace OfficeQuest
             path = resolvePath;
             findPath = lookupPath;
             if (source.name == "freedomelevator") CreateGate();
+            if (source.name == "monitorelevator") monitorCabin = new MonitorElevatorCabin(transform);
             ResetTrain();
         }
 
@@ -59,6 +65,8 @@ namespace OfficeQuest
         {
             speed = pathSpeed = Mathf.Max(0, spec.initialSpeed);
             gateProgress = 0; gateOpening = false;
+            waitingForBoarding = closingForDeparture = false;
+            monitorCabin?.Reset();
             if (gate != null) gate.localPosition = gateClosed;
             if (gateBlockers != null) foreach (var collider in gateBlockers) collider.enabled = true;
             SetPath(spec.target);
@@ -95,6 +103,12 @@ namespace OfficeQuest
 
         public void Advance(float dt)
         {
+            monitorCabin?.Tick(dt, (waitingForBoarding && !closingForDeparture) || (speed <= 0 && next < 0));
+            if (closingForDeparture && monitorCabin != null && monitorCabin.IsClosed)
+            {
+                closingForDeparture = waitingForBoarding = false;
+                Input(28, null);
+            }
             if (gateOpening && gate != null && gateProgress < 1)
             {
                 gateProgress = Mathf.MoveTowards(gateProgress, 1, Mathf.Max(0, dt) * .8f);
@@ -124,6 +138,13 @@ namespace OfficeQuest
             next = nextPath.target;
             if (nextPath.speed > 0) pathSpeed = nextPath.speed;
             if (next < 0) speed = 0;
+            if (monitorCabin != null && nextPath.name == "monitorelevatorpath1")
+            {
+                // The first stop is a pickup. The source path fires Stop here;
+                // resume only after the player enters the open cabin.
+                speed = 0;
+                waitingForBoarding = true;
+            }
             if (gate != null && nextPath.name == "freedompath5")
             {
                 // Keep the car level with the landing while the player exits.
@@ -131,6 +152,14 @@ namespace OfficeQuest
                 gateOpening = true;
             }
             Passed?.Invoke(passed);
+        }
+
+        public void CheckBoarding(Vector3 feet)
+        {
+            if (!waitingForBoarding || closingForDeparture || monitorCabin == null || !monitorCabin.IsOpen) return;
+            Vector3 local = transform.InverseTransformPoint(feet);
+            if (Mathf.Abs(local.x) < .40f && Mathf.Abs(local.y) < .40f && local.z > -.15f && local.z < 1.4f)
+                closingForDeparture = true;
         }
     }
 }

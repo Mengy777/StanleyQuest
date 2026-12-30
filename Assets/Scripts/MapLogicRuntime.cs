@@ -18,6 +18,7 @@ namespace OfficeQuest
             public ImportedHingedDoor door;
             public ImportedLinearMover mover;
             public ImportedTrackTrain train;
+            public ControlPanelButton button;
             public bool enabled, locked, inside, fired, killed;
             public float value, resetAt;
             public int shuffleIndex;
@@ -48,6 +49,11 @@ namespace OfficeQuest
         private State bossCorrect, bossWrong;
         private AudioSource fireplaceAudio;
         private float fireplaceSoundAt = -1;
+        private static Material monitorMaterial;
+        private static readonly MaterialPropertyBlock monitorProperties = new MaterialPropertyBlock();
+        private bool controlRoom;
+        private float controlLight, controlLightTarget;
+        private Vector4 controlLightPosition;
         public bool FireplaceSoundPlayed { get; private set; }
         public int EntityCount => states.Count;
         public int FiredTriggers { get; private set; }
@@ -59,6 +65,7 @@ namespace OfficeQuest
             this.narrative = narrative;
             this.portals = portals;
             if (root == null || data?.entities == null) return;
+            controlRoom = root.name == "Map 2 local geometry";
             foreach (var spec in data.entities)
             {
                 var transform = MapLogicData.Resolve(root, spec.path);
@@ -102,6 +109,10 @@ namespace OfficeQuest
                 }
                 if (spec.kind == "button")
                 {
+                    if (root.name == "Map 2 local geometry" &&
+                        (spec.name == "controls_enable" || spec.name == "countdown_voltbutton" ||
+                         (spec.name == "func_button" && (spec.links?.Length ?? 0) > 0)))
+                        state.button = ControlPanelButton.Create(transform);
                     var action = transform.GetComponent<OfficeAction>();
                     if (action != null)
                     {
@@ -117,6 +128,13 @@ namespace OfficeQuest
                     node => states.TryGetValue(node, out var s) ? s.transform : null,
                     node => states.TryGetValue(node, out var s) && s.spec.kind == "path" ? s.spec : null,
                     name => states.Values.FirstOrDefault(s => s.spec.kind == "path" && s.spec.name == name)?.spec.node ?? -1);
+            }
+            if (controlRoom && states.TryGetValue(2109, out var screen))
+            {
+                var renderer = screen.transform.GetComponent<Renderer>();
+                Vector3 center = renderer != null ? renderer.bounds.center : screen.transform.position;
+                center += Vector3.up * 2f;
+                controlLightPosition = new Vector4(center.x, center.y, center.z, 32f);
             }
             ConfigureFireplace();
             // This frosted window occupies the same opening as the two moving
@@ -171,6 +189,12 @@ namespace OfficeQuest
         public void Reset()
         {
             begun = false; suppressFirst = false; time = 0; FiredTriggers = 0;
+            controlLight = controlLightTarget = 0;
+            if (controlRoom)
+            {
+                Shader.SetGlobalVector("_ControlRoomLight", controlLightPosition);
+                Shader.SetGlobalFloat("_ControlRoomPower", 0);
+            }
             bossKeypad?.Reset();
             fireplaceSoundAt = -1;
             FireplaceSoundPlayed = false;
@@ -218,6 +242,11 @@ namespace OfficeQuest
         {
             if (!begun) return;
             time += Mathf.Max(0, dt);
+            if (controlRoom && controlLight != controlLightTarget)
+            {
+                controlLight = Mathf.MoveTowards(controlLight, controlLightTarget, Mathf.Max(0, dt) * .8f);
+                Shader.SetGlobalFloat("_ControlRoomPower", controlLight);
+            }
             bossKeypad?.Tick(time);
             if (fireplaceSoundAt >= 0 && time >= fireplaceSoundAt)
             {
@@ -279,6 +308,29 @@ namespace OfficeQuest
         {
             var renderer = state.transform.GetComponent<MeshRenderer>();
             var collider = state.transform.GetComponent<MeshCollider>();
+            string name = state.spec.name;
+            if (state.transform.parent != null && state.transform.parent.name == "monitorelevator" &&
+                (name == "monitorelevatordoor" || name == "func_brush"))
+            {
+                // The cabin supplies moving door colliders in place of these
+                // stationary source clip brushes.
+                if (renderer != null) renderer.enabled = false;
+                if (collider != null) collider.enabled = false;
+                return;
+            }
+            bool screen = name == "screenmoniters" ||
+                (name.StartsWith("screen", StringComparison.Ordinal) &&
+                 int.TryParse(name.Substring(6), out _));
+            if (screen && renderer != null)
+            {
+                if (monitorMaterial == null)
+                    monitorMaterial = new Material(Resources.Load<Shader>("MonitorDisplay"));
+                renderer.sharedMaterial = monitorMaterial;
+                renderer.GetPropertyBlock(monitorProperties);
+                monitorProperties.SetFloat("_Phase", state.spec.node * .13f);
+                renderer.SetPropertyBlock(monitorProperties);
+                monitorProperties.Clear();
+            }
             if (renderer != null) renderer.enabled = state.enabled;
             if (collider != null) collider.enabled = state.enabled;
         }
@@ -299,12 +351,13 @@ namespace OfficeQuest
             {
                 if (!state.transform.gameObject.activeInHierarchy) continue;
                 state.mover?.Advance(dt);
+                state.train?.CheckBoarding(feet);
                 state.train?.Advance(dt);
             }
             if (rider != null)
             {
                 Vector3 delta = rider.position - before;
-                if (delta.sqrMagnitude > .0000001f) body.Move(delta);
+                if (delta.sqrMagnitude > .0000001f && body != null) body.Move(delta);
             }
         }
 
@@ -312,6 +365,9 @@ namespace OfficeQuest
         {
             if (!begun || !states.TryGetValue(node, out var state) || state.spec.kind != "button" ||
                 !state.enabled || state.locked || state.fired) return;
+            state.button?.Press();
+            if (controlRoom && (node == 5323 || node == 5324))
+                controlLightTarget = Mathf.Max(controlLightTarget, node == 5323 ? .48f : .8f);
             if (bossKeypad != null && state.transform.parent != null &&
                 state.transform.parent.name == "keypad" && state.spec.name.Length == 3 &&
                 state.spec.name.StartsWith("kb", StringComparison.Ordinal) &&
@@ -404,6 +460,7 @@ namespace OfficeQuest
 
         public void Dispose()
         {
+            if (controlRoom) Shader.SetGlobalFloat("_ControlRoomPower", 0);
             if (narrative != null) narrative.SceneFinished -= OnSceneFinished;
             foreach (var remove in unsubscribe) remove();
             unsubscribe.Clear();
@@ -450,6 +507,7 @@ namespace OfficeQuest
                 return;
             }
             if (input == 8 || input == 9) { s.locked = input == 8; s.door?.ApplyInput(input); return; }
+            if (input == 21 && s.button != null) { s.button.Press(); return; }
             // Some changelevel entities are activated by the source's visibility
             // input before receiving ChangeLevel (26).
             if (s.spec.kind == "level" && input == 10) { s.enabled = true; return; }
@@ -473,7 +531,8 @@ namespace OfficeQuest
                     if (input == 0 || input == 1)
                     {
                         Emit(s.spec.node, 33);
-                        if (s.spec.name.StartsWith("narratorboss", StringComparison.OrdinalIgnoreCase))
+                        if (s.spec.name.StartsWith("narratorboss", StringComparison.OrdinalIgnoreCase) ||
+                            IsLocationNarration(s.spec.name))
                             narrative?.PlayPriorityScene(s.spec.node, s.spec.cues);
                         else narrative?.PlayScene(s.spec.node, s.spec.cues);
                     }
@@ -489,6 +548,19 @@ namespace OfficeQuest
                     else if (input == 36 && int.TryParse(d.parameter, out int index))
                         Emit(s.spec.node, index >= 1 && index <= 16 ? 11 + index : 28);
                     break;
+            }
+        }
+
+        private static bool IsLocationNarration(string name)
+        {
+            // These scenes are fired by the office and doorway volumes. A
+            // previous queued narration must not play over the current location.
+            switch (name)
+            {
+                case "narratoroffice1": case "narratoroffice2": case "narratoroffice3":
+                case "narratortheroom1": case "narratortheroom3": case "narratormeetingroom":
+                    return true;
+                default: return false;
             }
         }
 

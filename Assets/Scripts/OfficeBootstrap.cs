@@ -126,11 +126,13 @@ namespace OfficeQuest
 
         private void Awake()
         {
+            bool continuation = StoryTransition.ConsumeContinuation();
+            if (continuation) menuStarted = true;
             Trace("Awake begin");
             Application.onBeforeRender += BeforeRender;
             try
             {
-                InitializeRoom();
+                InitializeRoom(continuation);
                 Camera.onPreRender += FirstRender;
                 Trace("Awake completed");
             }
@@ -141,7 +143,7 @@ namespace OfficeQuest
             }
         }
 
-        private void InitializeRoom()
+        private void InitializeRoom(bool continuation)
         {
             font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             rig = new GameObject("Player rig").transform;
@@ -159,7 +161,7 @@ namespace OfficeQuest
             view = head.gameObject.AddComponent<Camera>();
             view.tag = "MainCamera";
             view.nearClipPlane = 0.08f;
-            view.farClipPlane = 60f;
+            view.farClipPlane = mapNumber == 2 ? 180f : 80f;
             view.clearFlags = CameraClearFlags.SolidColor;
             view.backgroundColor = new Color(0.12f, 0.18f, 0.22f);
             if (mapNumber == 3)
@@ -176,11 +178,10 @@ namespace OfficeQuest
             head.gameObject.AddComponent<AudioListener>();
             leftPhysics = MakeHand("Left grip target", true, out leftGrip);
             rightPhysics = MakeHand("Right grip target", false, out rightGrip);
-            leftPhysics.IgnoreOther(rightPhysics);
-            rightPhysics.IgnoreOther(leftPhysics);
             leftHand = leftPhysics.Wrist;
             rightHand = rightPhysics.Wrist;
             playerBody = new PlayerBodyVisual(rig);
+            playerBody.ConfigureHandCollisions(leftPhysics, rightPhysics);
             leftPhysics.SetEmbodied(playerBody.UsesOriginalModel);
             rightPhysics.SetEmbodied(playerBody.UsesOriginalModel);
             pointer = new VrPointer();
@@ -195,6 +196,7 @@ namespace OfficeQuest
                 surfaceRepair = new MapSurfaceRepair(map);
                 PhysicsPickup.Install(map);
                 areaVisibility = map != null ? map.GetComponent<MapAreaVisibility>() : null;
+                if (mapNumber == 2) areaVisibility?.SetLongSightlines();
                 menu.Initialize(map);
                 var voice = gameObject.AddComponent<AudioSource>();
                 voice.playOnAwake = false;
@@ -204,7 +206,7 @@ namespace OfficeQuest
                 menu.VoiceLanguageChanged += narrative.SetRussianVoice;
                 soundscape = new OfficeSoundscape(rig, map);
                 worldLife = new OfficeWorldLife(map);
-                if (mapNumber == 1) opening = new VrOpening();
+                if (mapNumber == 1 && !continuation) opening = new VrOpening();
                 var logicData = MapLogicData.Load(mapNumber);
                 portals = new OfficePortals(map != null ? map.transform : null, view, logicData);
                 if (logicData != null && map != null)
@@ -214,7 +216,7 @@ namespace OfficeQuest
                     mapLogic.LevelChangeRequested += QueueLevel;
                     mapLogic.TeleportRequested += QueueTeleport;
                     walkGuard = new MapWalkGuard(map.transform);
-                    if (mapNumber != 1)
+                    if (mapNumber != 1 || continuation)
                     {
                         narrative.BeginLevel();
                         if (mapNumber == 3)
@@ -223,7 +225,7 @@ namespace OfficeQuest
                                 if (entity.kind == "scene" && entity.name == "VO_3") finalSceneNode = entity.node;
                             narrative.SceneFinished += OnEndingScene;
                         }
-                        mapLogic.Begin(false, mapNumber == 3);
+                        mapLogic.Begin(continuation, mapNumber == 3);
                         openingNotified = true;
                     }
                 }
@@ -277,6 +279,7 @@ namespace OfficeQuest
                 string scene = pendingLevel;
                 pendingLevel = null;
                 SuspendHands();
+                StoryTransition.Begin();
                 loading = SceneManager.LoadSceneAsync(scene, LoadSceneMode.Single);
                 return;
             }
@@ -419,6 +422,7 @@ namespace OfficeQuest
                     narrative?.SetPaused(true);
                     opening?.SetPaused(true);
                     hud.Hide();
+                    view.clearFlags = CameraClearFlags.SolidColor;
                     view.backgroundColor = new Color(.015f, .025f, .04f);
                     SuspendHands();
                     Ray menuRay = aimRay;
@@ -466,6 +470,8 @@ namespace OfficeQuest
                 pointer.Hide(); otherPointer.Hide();
                 return;
             }
+            view.clearFlags = mapNumber == 3 && freedomSky != null
+                ? CameraClearFlags.Skybox : CameraClearFlags.SolidColor;
             view.backgroundColor = new Color(.12f, .18f, .22f);
             worldLife?.Tick(Time.unscaledTime);
             mapLogic?.AdvanceMovers(rig, body, Time.unscaledDeltaTime);
@@ -613,6 +619,8 @@ namespace OfficeQuest
             else if (key == "map_one_ud_master") pendingLevel = "Map5VR";
             else if (key == "freedom_ud_master") pendingLevel = "Map3VR";
             else if (key == "map1_ud_master") pendingLevel = "Map1VR";
+            else if (key == "thefirstmap_ud_master" || key == "boss-return-1_ud_master" ||
+                key == "boss-return-2_ud_master" || key == "boss-return-3_ud_master") pendingLevel = "Map1VR";
             else
             {
                 transitionNotice = "Этот сюжетный переход пока недоступен.";

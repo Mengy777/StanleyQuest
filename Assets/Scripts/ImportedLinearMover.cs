@@ -77,8 +77,12 @@ namespace OfficeQuest
                 }
             }
             if (spec.worldToLocal) direction = transform.InverseTransformVector(direction) * mapScale;
-            open = closed + direction * (distance - spec.lip);
             initial = Mathf.Clamp01(spec.startPos);
+            // The exported transform is already at the authored start fraction.
+            // Recover the closed endpoint before applying that fraction on reset.
+            Vector3 travel = direction * (distance - spec.lip);
+            closed -= travel * initial;
+            open = closed + travel;
             initialLock = spec.locked;
             initialSpeed = Mathf.Max(0, spec.speed);
             if (childSized && spec.name == "bigdoor")

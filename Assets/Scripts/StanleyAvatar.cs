@@ -68,8 +68,11 @@ namespace OfficeQuest
                 mesh.bindposes = bind; mesh.subMeshCount = subs;
                 for (int s = 0; s < subs; s++)
                 {
-                    ReadIndices(reader); // Complete model is retained in the local export.
-                    mesh.SetTriangles(WithoutLegacyHands(ReadIndices(reader), weights), s, false);
+                    // The first index set excludes the head for first-person use.
+                    // Reading the full set keeps the file format available for other views.
+                    int[] firstPerson = ReadIndices(reader);
+                    ReadIndices(reader);
+                    mesh.SetTriangles(WithoutLegacyHands(firstPerson, weights, v), s, false);
                 }
                 mesh.RecalculateTangents(); mesh.RecalculateBounds();
             }
@@ -90,7 +93,7 @@ namespace OfficeQuest
             root.gameObject.SetActive(false);
         }
 
-        private static int[] WithoutLegacyHands(int[] triangles, BoneWeight[] weights)
+        private static int[] WithoutLegacyHands(int[] triangles, BoneWeight[] weights, Vector3[] vertices)
         {
             float HandWeight(BoneWeight w)
             {
@@ -99,11 +102,20 @@ namespace OfficeQuest
                     Total(w.boneIndex2, w.weight2) + Total(w.boneIndex3, w.weight3);
             }
             var kept = new System.Collections.Generic.List<int>(triangles.Length);
+            var seen = new System.Collections.Generic.HashSet<(Vector3Int, Vector3Int, Vector3Int)>();
+            Vector3Int Point(int i) => Vector3Int.RoundToInt(vertices[i] * 100000f);
+            int Compare(Vector3Int a, Vector3Int b) =>
+                a.x != b.x ? a.x.CompareTo(b.x) : a.y != b.y ? a.y.CompareTo(b.y) : a.z.CompareTo(b.z);
             for (int i = 0; i < triangles.Length; i += 3)
             {
                 int a = triangles[i], b = triangles[i + 1], c = triangles[i + 2];
-                if ((HandWeight(weights[a]) + HandWeight(weights[b]) + HandWeight(weights[c])) / 3f > .32f)
+                if ((HandWeight(weights[a]) + HandWeight(weights[b]) + HandWeight(weights[c])) / 3f > .75f)
                     continue;
+                var x = Point(a); var y = Point(b); var z = Point(c);
+                if (Compare(x, y) > 0) (x, y) = (y, x);
+                if (Compare(y, z) > 0) (y, z) = (z, y);
+                if (Compare(x, y) > 0) (x, y) = (y, x);
+                if (!seen.Add((x, y, z))) continue;
                 kept.Add(a); kept.Add(b); kept.Add(c);
             }
             return kept.ToArray();

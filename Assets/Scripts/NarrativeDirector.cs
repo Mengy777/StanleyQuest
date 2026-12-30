@@ -374,8 +374,10 @@ namespace OfficeQuest
         {
             Caption = currentLine?.text ?? "";
             if (currentLine?.segments == null) return;
+            float playback = voice != null && Application.isPlaying && voice.isPlaying
+                ? voice.time : elapsed;
             foreach (var segment in currentLine.segments)
-                if (segment.start <= elapsed * captionScale) Caption = segment.text ?? "";
+                if (segment.start <= playback * captionScale) Caption = segment.text ?? "";
         }
 
         public void Reset()

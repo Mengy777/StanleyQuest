@@ -11,6 +11,7 @@ namespace OfficeQuest
         private readonly Arm left, right;
         private readonly PlayerLegsVisual legs;
         private readonly StanleyAvatar avatar;
+        private readonly AvatarCollision collision;
         public bool UsesOriginalModel => avatar != null;
         private float yaw, scale = 1f;
         private Vector3 lean, lastHead;
@@ -23,6 +24,7 @@ namespace OfficeQuest
         public PlayerBodyVisual(Transform rig)
         {
             space = rig;
+            collision = new GameObject("Avatar contact shapes").AddComponent<AvatarCollision>();
             avatar = StanleyAvatar.Create();
             torso = new GameObject("Suit torso").transform;
             torso.SetParent(rig, false);
@@ -35,6 +37,13 @@ namespace OfficeQuest
             legs = new PlayerLegsVisual(rig);
             if (avatar != null) legs.SetRendered(false);
             torso.gameObject.SetActive(false);
+        }
+
+        public void ConfigureHandCollisions(PhysicalHand leftHand, PhysicalHand rightHand)
+        {
+            collision.Bind(leftHand, rightHand);
+            leftHand.AvatarContacts = collision;
+            rightHand.AvatarContacts = collision;
         }
 
         // Estimate the torso once per frame from head and physical wrists.
@@ -100,6 +109,7 @@ namespace OfficeQuest
             legs.SetVisible(l || r);
             if (!l && !r)
             {
+                collision.SetVisible(false);
                 left.Visible(false); right.Visible(false);
                 initialized = haveHead = false;
                 lean = Vector3.zero; gaitWeight = 0;
@@ -109,6 +119,11 @@ namespace OfficeQuest
             avatar?.Begin(torso, scale);
             UpdateArm(left, l, true, head, rot, leftHand, dt);
             UpdateArm(right, r, false, head, rot, rightHand, dt);
+            collision.SetPose(head.position, torso.rotation * Vector3.forward, scale,
+                l, space.TransformPoint(left.LastShoulder), space.TransformPoint(left.LastElbow),
+                l ? leftHand.position : Vector3.zero,
+                r, space.TransformPoint(right.LastShoulder), space.TransformPoint(right.LastElbow),
+                r ? rightHand.position : Vector3.zero);
             legs.Tick(torso, dt, scale);
             if (avatar != null)
             {
@@ -143,6 +158,7 @@ namespace OfficeQuest
 
         public void Dispose()
         {
+            if (collision != null) DestroyObject(collision.gameObject);
             left.Dispose(); right.Dispose(); legs.Dispose(); avatar?.Dispose();
             if (torso != null) DestroyObject(torso.gameObject);
             DestroyObject(torsoMesh); DestroyObject(shirtMesh);

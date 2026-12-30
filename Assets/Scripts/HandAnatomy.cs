@@ -8,7 +8,8 @@ namespace OfficeQuest
     public static class HandAnatomy
     {
         public const int Layer = 8;
-        public const int RayMask = ~(1 << Layer);
+        public const int AvatarLayer = 9;
+        public const int RayMask = ~((1 << Layer) | (1 << AvatarLayer));
         private static readonly Vector3 BakedIndexDirection = new Vector3(0, .9367497f, -.35f).normalized;
         public static readonly Quaternion BakedToGrip = Quaternion.FromToRotation(BakedIndexDirection, Vector3.forward);
         public static readonly Quaternion GripToWristRotation = Quaternion.LookRotation(Vector3.down, Vector3.forward);

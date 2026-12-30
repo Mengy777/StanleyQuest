@@ -19,14 +19,14 @@ namespace OfficeQuest
         private Transform root, content;
         private Button hovered;
         private Page page;
-        private MenuBackdrop backdrop;
         private GameObject environment;
-        private Transform consoleBase, miniature, menuRig, menuHead;
+        private Transform consoleBase, menuRig, menuHead;
         private Vector3 savedRigPosition;
         private Quaternion savedRigRotation;
         private float menuTurnCooldown;
         private Renderer statusLight;
-        private Material statusMaterial, miniatureWall, miniatureScreen;
+        private Material statusMaterial;
+        private Mesh housingMesh, rearMesh;
         public event Action RestartRequested;
         public event Action<bool> VoiceLanguageChanged;
         public bool RussianVoice { get; private set; } = true;
@@ -65,7 +65,6 @@ namespace OfficeQuest
             root = new GameObject("StanleyQuest menu").transform;
             if (Application.isPlaying) DontDestroyOnLoad(root.gameObject);
             root.gameObject.SetActive(false);
-            backdrop = MenuBackdrop.Acquire();
         }
 
         public void Open(Transform head)
@@ -82,13 +81,13 @@ namespace OfficeQuest
             if (forward.sqrMagnitude < .5f) forward = Vector3.forward;
             Quaternion facing = Quaternion.LookRotation(forward, Vector3.up);
             root.SetParent(null, false);
-            root.SetPositionAndRotation(head.position + facing * new Vector3(.50f, -.16f, 2.05f), facing);
-            root.localScale = Vector3.one * .52f;
+            root.SetPositionAndRotation(head.position + facing * new Vector3(0, -.05f, 3.5f), facing);
+            root.localScale = Vector3.one * 1.1f;
             MakeConsole(head);
             IsOpen = true;
             page = Page.Main;
             if (environment != null) environment.SetActive(false);
-            if (backdrop != null) backdrop.ShowRoom(head);
+            // The console is the entire menu. The game map and PC office stay hidden.
             root.gameObject.SetActive(true);
             Draw();
             Cursor.lockState = CursorLockMode.None;
@@ -101,7 +100,6 @@ namespace OfficeQuest
             hovered = null;
             root.gameObject.SetActive(false);
             root.SetParent(null, true);
-            if (backdrop != null) backdrop.Hide();
             if (environment != null) environment.SetActive(true);
         }
 
@@ -109,8 +107,8 @@ namespace OfficeQuest
         {
             if (root != null) Destroy(root.gameObject);
             if (statusMaterial != null) Destroy(statusMaterial);
-            if (miniatureWall != null) Destroy(miniatureWall);
-            if (miniatureScreen != null) Destroy(miniatureScreen);
+            if (housingMesh != null) Destroy(housingMesh);
+            if (rearMesh != null) Destroy(rearMesh);
         }
 
         private void SetMenuRigPose(Vector3 position, Quaternion rotation)
@@ -167,17 +165,12 @@ namespace OfficeQuest
                 statusMaterial.SetColor("_Tint", new Color(.12f, .16f, .19f));
                 statusMaterial.SetFloat("_Smoothness", .35f);
             }
-            MakePart("Console enclosure", new Vector3(0, 0, .08f),
-                new Vector3(2.76f, 1.60f, .15f), statusMaterial);
-            float floor = head.parent != null ? head.parent.position.y : head.position.y - 1.65f;
-            float height = Mathf.Max(.4f, (root.position.y - floor) / root.lossyScale.x);
-            MakePart("Console support", new Vector3(0, -height / 2 - .25f, .12f),
-                new Vector3(.22f, height - .5f, .22f), statusMaterial);
-            MakePart("Console foot", new Vector3(0, -height + .045f, .12f),
-                new Vector3(1.30f, .09f, .68f), statusMaterial);
+            if (housingMesh == null) housingMesh = RoundedBox(new Vector3(2.76f, 1.60f, .25f), .045f);
+            if (rearMesh == null) rearMesh = RoundedBox(new Vector3(2.56f, 1.40f, .12f), .045f);
+            MakeHousing("Monitor housing", new Vector3(0, 0, .13f), housingMesh);
+            MakeHousing("Monitor rear casing", new Vector3(0, 0, .29f), rearMesh);
             var lamp = MenuSurface(consoleBase, new Vector3(1.22f, .65f, -.012f), .075f, .075f, "F4DE23FF", 2);
             statusLight = lamp;
-            CreateMiniature();
             var lightObject = new GameObject("Console light");
             lightObject.transform.SetParent(consoleBase, false);
             lightObject.transform.localPosition = new Vector3(0, 1.1f, -.9f);
@@ -188,56 +181,6 @@ namespace OfficeQuest
             light.range = 2.5f;
             light.shadows = LightShadows.None;
             light.cullingMask = 1;
-        }
-
-        private void CreateMiniature()
-        {
-            var shader = Resources.Load<Shader>("HandSkin");
-            if (miniatureWall == null)
-            {
-                miniatureWall = new Material(shader);
-                miniatureWall.SetColor("_Tint", new Color(.52f, .58f, .62f));
-                miniatureScreen = new Material(shader);
-                miniatureScreen.SetColor("_Tint", new Color(.95f, .76f, .12f));
-            }
-            miniature = new GameObject("Rotating office model").transform;
-            miniature.SetParent(consoleBase, false);
-            miniature.localPosition = new Vector3(.78f, -.02f, -.41f);
-            MiniPart("Display base", PrimitiveType.Cylinder, new Vector3(0, -.30f, 0),
-                new Vector3(.70f, .025f, .70f), statusMaterial);
-            MiniPart("Office floor", PrimitiveType.Cube, new Vector3(0, -.24f, 0),
-                new Vector3(.50f, .035f, .50f), miniatureWall);
-            MiniPart("Back wall", PrimitiveType.Cube, new Vector3(0, -.015f, .24f),
-                new Vector3(.50f, .45f, .025f), miniatureWall);
-            MiniPart("Side wall", PrimitiveType.Cube, new Vector3(-.24f, -.015f, 0),
-                new Vector3(.025f, .45f, .50f), miniatureWall);
-            MiniPart("Desk", PrimitiveType.Cube, new Vector3(.02f, -.10f, .08f),
-                new Vector3(.36f, .035f, .19f), statusMaterial);
-            MiniPart("Desk support", PrimitiveType.Cube, new Vector3(.02f, -.17f, .08f),
-                new Vector3(.24f, .13f, .13f), statusMaterial);
-            MiniPart("Monitor", PrimitiveType.Cube, new Vector3(.02f, -.015f, .12f),
-                new Vector3(.16f, .12f, .06f), statusMaterial);
-            MiniPart("Monitor screen", PrimitiveType.Cube, new Vector3(.02f, -.01f, .086f),
-                new Vector3(.13f, .085f, .009f), miniatureScreen);
-            MiniPart("Keyboard", PrimitiveType.Cube, new Vector3(.02f, -.073f, -.007f),
-                new Vector3(.19f, .014f, .055f), miniatureWall);
-            MiniPart("Telephone", PrimitiveType.Cube, new Vector3(-.13f, -.07f, .035f),
-                new Vector3(.065f, .025f, .080f), statusMaterial);
-            MiniPart("Coffee mug", PrimitiveType.Cylinder, new Vector3(.17f, -.063f, .04f),
-                new Vector3(.042f, .033f, .042f), miniatureWall);
-            MiniPart("Paper", PrimitiveType.Cube, new Vector3(-.08f, -.079f, -.01f),
-                new Vector3(.055f, .003f, .065f), miniatureScreen);
-        }
-
-        private void MiniPart(string name, PrimitiveType type, Vector3 pos, Vector3 size, Material material)
-        {
-            var part = GameObject.CreatePrimitive(type);
-            part.name = name;
-            part.transform.SetParent(miniature, false);
-            part.transform.localPosition = pos;
-            part.transform.localScale = size;
-            Destroy(part.GetComponent<Collider>());
-            part.GetComponent<Renderer>().sharedMaterial = material;
         }
 
         private void MakePart(string name, Vector3 position, Vector3 size, Material material)
@@ -251,15 +194,58 @@ namespace OfficeQuest
             part.GetComponent<Renderer>().sharedMaterial = material;
         }
 
+        private void MakeHousing(string name, Vector3 position, Mesh mesh)
+        {
+            var part = new GameObject(name);
+            part.transform.SetParent(consoleBase, false);
+            part.transform.localPosition = position;
+            part.AddComponent<MeshFilter>().sharedMesh = mesh;
+            part.AddComponent<MeshRenderer>().sharedMaterial = statusMaterial;
+        }
+
+        private static Mesh RoundedBox(Vector3 size, float radius)
+        {
+            var vertices = new List<Vector3>();
+            var normals = new List<Vector3>();
+            var triangles = new List<int>();
+            Vector3 half = size * .5f, inner = half - Vector3.one * radius;
+            Vector3[] faces = { Vector3.right, Vector3.left, Vector3.up, Vector3.down, Vector3.forward, Vector3.back };
+            foreach (Vector3 normal in faces)
+            {
+                Vector3 u = Mathf.Abs(normal.y) > .5f ? Vector3.right : Vector3.Cross(Vector3.up, normal).normalized;
+                Vector3 v = Vector3.Cross(normal, u).normalized;
+                float hu = Vector3.Dot(new Vector3(Mathf.Abs(u.x), Mathf.Abs(u.y), Mathf.Abs(u.z)), half);
+                float hv = Vector3.Dot(new Vector3(Mathf.Abs(v.x), Mathf.Abs(v.y), Mathf.Abs(v.z)), half);
+                float hn = Vector3.Dot(new Vector3(Mathf.Abs(normal.x), Mathf.Abs(normal.y), Mathf.Abs(normal.z)), half);
+                float[] Cuts(float h) => new[] { -h, -h + radius * .3f, -h + radius, h - radius, h - radius * .3f, h };
+                float[] us = Cuts(hu), vs = Cuts(hv);
+                int first = vertices.Count;
+                for (int y = 0; y < vs.Length; y++)
+                for (int x = 0; x < us.Length; x++)
+                {
+                    Vector3 p = normal * hn + u * us[x] + v * vs[y];
+                    Vector3 c = new Vector3(Mathf.Clamp(p.x, -inner.x, inner.x),
+                        Mathf.Clamp(p.y, -inner.y, inner.y), Mathf.Clamp(p.z, -inner.z, inner.z));
+                    Vector3 n = (p - c).normalized;
+                    vertices.Add(c + n * radius); normals.Add(n);
+                    if (x == us.Length - 1 || y == vs.Length - 1) continue;
+                    int a = first + y * us.Length + x, b = a + us.Length;
+                    triangles.Add(a); triangles.Add(a + 1); triangles.Add(b);
+                    triangles.Add(a + 1); triangles.Add(b + 1); triangles.Add(b);
+                }
+            }
+            var mesh = new Mesh { name = "Rounded monitor casing" };
+            mesh.SetVertices(vertices); mesh.SetNormals(normals); mesh.SetTriangles(triangles, 0);
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
         private void Update()
         {
             if (!IsOpen || statusLight == null) return;
             // Animate the indicator without moving the interaction plane.
             float pulse = .88f + .12f * Mathf.Sin(Time.unscaledTime * 2.2f);
             statusLight.transform.localScale = new Vector3(.075f * pulse, .075f * pulse, 1);
-            if (miniature != null)
-                miniature.localRotation = Quaternion.Euler(18, 0, 0) *
-                    Quaternion.Euler(0, Time.unscaledTime * 12f, 0);
         }
 
         private void Draw()
@@ -268,7 +254,6 @@ namespace OfficeQuest
             content = new GameObject("Menu content").transform;
             content.SetParent(root, false);
             buttons.Clear(); hovered = null;
-            if (miniature != null) miniature.gameObject.SetActive(page == Page.Main);
             MenuSurface(content, Vector3.zero, 2.6f, 1.4625f, "182735FF");
             MenuSurface(content, new Vector3(-.57f, .685f, -.004f), 1.30f, .018f, "F4DE23FF", 1);
             var intro = MenuText(content, new Vector3(-.57f, .575f, -.012f), 1.30f, .11f,
@@ -446,7 +431,7 @@ namespace OfficeQuest
         {
             point = ray.GetPoint(3.5f);
             var plane = new Plane(root.forward, root.position);
-            if (!plane.Raycast(ray, out float distance) || distance >= 5f) return false;
+            if (!plane.Raycast(ray, out float distance) || distance >= 8f) return false;
             point = ray.GetPoint(distance);
             Vector3 p = root.InverseTransformPoint(point);
             return Mathf.Abs(p.x) <= 1.3f && Mathf.Abs(p.y) <= .73125f;

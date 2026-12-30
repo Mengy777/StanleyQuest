@@ -88,12 +88,6 @@ public static class StanleyMapImporter
         AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
         var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
         CreateGeometry(Root, false);
-        if (File.Exists(MenuRoot + "/map.json") && File.Exists(MenuRoot + "/meshes.bytes"))
-        {
-            var backdrop = CreateGeometry(MenuRoot, true);
-            backdrop.AddComponent<MenuBackdrop>().Configure();
-            backdrop.SetActive(false);
-        }
         var player = new GameObject("VR player").AddComponent<OfficeBootstrap>();
         player.ConfigureImportedEnvironment(new Vector3(-17.36f, 0, -22.56f) * 2f, 90);
         if (!EditorSceneManager.SaveScene(scene, ScenePath))

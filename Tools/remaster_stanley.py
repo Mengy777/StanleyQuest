@@ -95,11 +95,27 @@ def remesh(folder, levels):
     print(f"Remeshed {len(verts)} vertices, {sum(len(p[0]) for p in groups)} triangles")
 
 
+def pad_atlas(image, steps=8):
+    # Extend the edge colors into the black atlas gutter before mipmapping.
+    # This prevents black seams along the UV islands of the clothing.
+    pixels = np.asarray(image.convert("RGB")).copy()
+    valid = pixels.max(axis=2) > 18
+    for _ in range(steps):
+        previous = valid.copy()
+        for dst, src in ((np.s_[1:, :], np.s_[:-1, :]), (np.s_[:-1, :], np.s_[1:, :]),
+                         (np.s_[:, 1:], np.s_[:, :-1]), (np.s_[:, :-1], np.s_[:, 1:])):
+            fill = ~valid[dst] & previous[src]
+            pixels[dst][fill] = pixels[src][fill]
+            valid[dst][fill] = True
+    return Image.fromarray(pixels)
+
+
 def textures(source, output, size):
     output.mkdir(parents=True, exist_ok=True)
     resampling = Image.Resampling.LANCZOS
+    body = pad_atlas(Image.open(source/"hostage_sheet.png"))
     for src, dest in (("hostage_sheet.png", "Body.png"), ("aman0003-head-d.png", "Face.png")):
-        image = Image.open(source/src).convert("RGB").resize((size,size), resampling)
+        image = (body if dest == "Body.png" else Image.open(source/src).convert("RGB")).resize((size,size), resampling)
         image = image.filter(ImageFilter.UnsharpMask(radius=2, percent=45, threshold=3))
         if dest == "Body.png":
             pixels = np.asarray(image).copy()
@@ -127,7 +143,7 @@ def textures(source, output, size):
     Image.fromarray(pix).save(output/"FaceNormal.png",compress_level=4)
     del pix, face
     # Derive restrained fabric relief from the original diffuse atlas.
-    gray = np.asarray(Image.open(source/"hostage_sheet.png").convert("L"),dtype=np.float32)/255
+    gray = np.asarray(body.convert("L"),dtype=np.float32)/255
     dy, dx = np.gradient(gray)
     def resize_channel(channel):
         return np.asarray(Image.fromarray(channel.astype(np.float32),mode="F").resize((size,size),resampling))

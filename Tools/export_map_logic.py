@@ -1,6 +1,7 @@
 """Export the supported local Map 1 entity graph. Game data stays outside Git."""
 import argparse
 import json
+from fnmatch import fnmatchcase
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -235,7 +236,12 @@ def main():
                 targets = [target]
             elif recipient and not recipient.startswith("!"):
                 # Source-style connections often store only a recipient name.
-                targets = names.get(recipient, [])
+                # Wildcards address every matching door or brush in a group.
+                if "*" in recipient or "?" in recipient:
+                    targets = [node for name, nodes_for_name in names.items()
+                               if fnmatchcase(name, recipient) for node in nodes_for_name]
+                else:
+                    targets = names.get(recipient, [])
             else:
                 targets = []
             for target in targets:

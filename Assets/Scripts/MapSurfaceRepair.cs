@@ -17,6 +17,18 @@ namespace OfficeQuest
             var world = new Dictionary<Mesh, List<MeshRenderer>>();
             foreach (var renderer in map.GetComponentsInChildren<MeshRenderer>(true))
             {
+                // The fireplace's moving panels have separate wall backing meshes
+                // exported with Unity's untextured default material.
+                if ((renderer.name == "Cube" || renderer.name == "Cube (1)") &&
+                    renderer.transform.parent != null &&
+                    (renderer.transform.parent.name == "bossdoorprime1" || renderer.transform.parent.name == "bossdoorprime2"))
+                {
+                    var backing = renderer.transform.parent.GetComponent<MeshRenderer>();
+                    if (backing != null)
+                        foreach (var material in backing.sharedMaterials)
+                            if (material != null && material.name.IndexOf("bosswall_mat", StringComparison.OrdinalIgnoreCase) >= 0)
+                            { renderer.sharedMaterial = material; break; }
+                }
                 if (renderer.name == "static world geo" &&
                     renderer.TryGetComponent<MeshFilter>(out var filter) && filter.sharedMesh != null)
                 {

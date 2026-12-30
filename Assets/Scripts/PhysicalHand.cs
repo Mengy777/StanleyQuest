@@ -35,6 +35,7 @@ namespace OfficeQuest
         public Collider[] Shapes => shapes;
         public bool IsLeft => left;
         public PhysicsPickup Held => held;
+        public AvatarCollision AvatarContacts { get; set; }
         public void SetEmbodied(bool value) => visual?.SetEmbodied(value);
 
         public void Initialize(bool isLeft, CharacterController player)
@@ -122,6 +123,7 @@ namespace OfficeQuest
         private void RefreshIgnores()
         {
             if (body == null || !body.gameObject.activeInHierarchy) return;
+            AvatarContacts?.RefreshHand(this);
             foreach (var a in shapes)
             {
                 if (playerCollider != null) Physics.IgnoreCollision(a, playerCollider, true);

@@ -14,11 +14,13 @@ namespace OfficeQuest
         }
 
         [SerializeField] private Area[] areas = Array.Empty<Area>();
-        private const float EnterDistance = 22f, LeaveDistance = 28f;
+        [SerializeField] private float enterDistance = 22f, leaveDistance = 28f;
         public int AreaCount => areas.Length;
+        public void SetLongSightlines() { enterDistance = 150f; leaveDistance = 165f; }
 
-        public void Configure(Transform[] roots)
+        public void Configure(Transform[] roots, bool longSightlines = false)
         {
+            if (longSightlines) SetLongSightlines();
             var result = new Area[roots.Length];
             for (int i = 0; i < roots.Length; i++)
             {
@@ -43,7 +45,7 @@ namespace OfficeQuest
             foreach (var area in areas)
             {
                 if (area.root == null) continue;
-                float distance = area.root.gameObject.activeSelf ? LeaveDistance : EnterDistance;
+                float distance = area.root.gameObject.activeSelf ? leaveDistance : enterDistance;
                 bool needed = area.bounds.SqrDistance(position) <= distance * distance ||
                     (portals != null && portals.IsDestinationNear(area.root, position, distance));
                 if (area.root.gameObject.activeSelf != needed) area.root.gameObject.SetActive(needed);

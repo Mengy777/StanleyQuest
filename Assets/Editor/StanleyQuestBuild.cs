@@ -155,3 +155,17 @@ public static class StanleyQuestBuild
         }
     }
 }
+
+// Existing local scenes may still contain the old, disabled PC office.
+// It is no longer used by the standalone monitor menu.
+public sealed class StripLegacyMenuScene : IProcessSceneWithReport
+{
+    public int callbackOrder => 0;
+    public void OnProcessScene(Scene scene, BuildReport report)
+    {
+        if (report == null || !scene.IsValid()) return;
+        foreach (var root in scene.GetRootGameObjects())
+            if (root.GetComponent<OfficeQuest.MenuBackdrop>() != null)
+                UnityEngine.Object.DestroyImmediate(root);
+    }
+}

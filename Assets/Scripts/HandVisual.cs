@@ -34,6 +34,7 @@ namespace OfficeQuest
                 nail = new Material(Resources.Load<Shader>("HandSkin")) { name = "Natural fingernails" };
                 nail.SetColor("_Tint", new Color(.69f, .43f, .36f));
                 nail.SetFloat("_Smoothness", .42f);
+                nail.SetFloat("_UseNormal", 0);
             }
             model = new GameObject(left ? "Left hand anatomy" : "Right hand anatomy").transform;
             model.SetParent(transform, false);
@@ -121,10 +122,13 @@ namespace OfficeQuest
             int count = uv.Length;
             var vertices = new Vector3[count];
             var baseNormals = new Vector3[count];
+            var nailVertex = new bool[count];
+            foreach (int index in nails) nailVertex[index] = true;
             for (int i = 0; i < count; i++)
             {
                 vertices[i] = Mirror(positions[0][i], left);
                 baseNormals[i] = Mirror(normals[0][i], left);
+                if (nailVertex[i]) vertices[i] += baseNormals[i] * .00035f;
             }
             var triangles = (int[])indices.Clone();
             if (left)
@@ -148,7 +152,9 @@ namespace OfficeQuest
                 var dn = new Vector3[count];
                 for (int i = 0; i < count; i++)
                 {
-                    dv[i] = Mirror(positions[p][i], left) - vertices[i];
+                    Vector3 posed = Mirror(positions[p][i], left);
+                    if (nailVertex[i]) posed += Mirror(normals[p][i], left) * .00035f;
+                    dv[i] = posed - vertices[i];
                     dn[i] = Mirror(normals[p][i], left) - baseNormals[i];
                 }
                 mesh.AddBlendShapeFrame(new[] { "Index", "Middle", "Ring", "Little", "Thumb" }[p - 1], 100f, dv, dn, null);

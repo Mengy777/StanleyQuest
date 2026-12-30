@@ -35,6 +35,8 @@ Shader "OfficeQuest/MapSurface"
             float4 _MainTex_ST, _BakedST;
             float4 _Color;
             float _BakedStrength, _Emission, _Mode, _Cutoff;
+            float4 _ControlRoomLight;
+            float _ControlRoomPower;
             struct appdata
             {
                 float4 vertex : POSITION;
@@ -49,6 +51,7 @@ Shader "OfficeQuest/MapSurface"
                 float2 uv : TEXCOORD0;
                 float2 bakedUV : TEXCOORD1;
                 float3 normal : TEXCOORD2;
+                float3 worldPos : TEXCOORD3;
                 UNITY_VERTEX_OUTPUT_STEREO
             };
             v2f vert(appdata v)
@@ -60,6 +63,7 @@ Shader "OfficeQuest/MapSurface"
                 o.uv = TRANSFORM_TEX(v.uv, _MainTex);
                 o.bakedUV = v.uv2 * _BakedST.xy + _BakedST.zw;
                 o.normal = UnityObjectToWorldNormal(v.normal);
+                o.worldPos = mul(unity_ObjectToWorld, v.vertex).xyz;
                 return o;
             }
             float4 frag(v2f i) : SV_Target
@@ -72,6 +76,9 @@ Shader "OfficeQuest/MapSurface"
                 float3 irradiance = pow(max(encoded.rgb * encoded.a * 8, 0.0001), 2.2);
                 float3 baked = clamp(.26 + irradiance * 1.8, .26, 1.4);
                 float3 lighting = directional * lerp(float3(1,1,1), baked, _BakedStrength);
+                float3 toLamp = _ControlRoomLight.xyz - i.worldPos;
+                float falloff = saturate(1 - dot(toLamp, toLamp) / max(1, _ControlRoomLight.w * _ControlRoomLight.w));
+                lighting += _ControlRoomPower * falloff * falloff * float3(.65, .78, .85);
                 float3 rgb = albedo.rgb * (lighting + _Emission);
                 if (_Mode == 3) rgb *= albedo.a;
                 return float4(rgb, albedo.a);
