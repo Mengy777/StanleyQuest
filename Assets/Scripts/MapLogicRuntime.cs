@@ -33,6 +33,9 @@ namespace OfficeQuest
         }
 
         private readonly Dictionary<int, State> states = new Dictionary<int, State>();
+        private readonly List<State> triggers = new List<State>();
+        private readonly List<State> movers = new List<State>();
+        private readonly List<State> resetting = new List<State>();
         private readonly List<Delivery> deliveries = new List<Delivery>();
         private readonly HashSet<MapLogicData.Link> firedLinks = new HashSet<MapLogicData.Link>();
         private readonly List<Action> unsubscribe = new List<Action>();
@@ -80,6 +83,8 @@ namespace OfficeQuest
                     unsubscribe.Add(() => mover.Output -= handler);
                 }
                 states[spec.node] = state;
+                if (spec.kind == "trigger" || spec.kind == "level" || spec.kind == "teleport") triggers.Add(state);
+                if (spec.kind == "linear" || spec.kind == "train") movers.Add(state);
                 if (state.door != null)
                 {
                     int node = spec.node;
@@ -170,7 +175,7 @@ namespace OfficeQuest
             fireplaceSoundAt = -1;
             FireplaceSoundPlayed = false;
             if (fireplaceAudio != null) fireplaceAudio.Stop();
-            deliveries.Clear(); firedLinks.Clear();
+            deliveries.Clear(); firedLinks.Clear(); resetting.Clear();
             foreach (var state in states.Values)
             {
                 state.enabled = state.spec.enabled;
@@ -222,9 +227,8 @@ namespace OfficeQuest
                     fireplaceAudio.PlayOneShot(FireplaceSound.Clip);
             }
             Vector3 point = headPosition - Vector3.up * .65f;
-            foreach (var state in states.Values)
+            foreach (var state in triggers)
             {
-                if (state.spec.kind != "trigger" && state.spec.kind != "level" && state.spec.kind != "teleport") continue;
                 if (!state.enabled) { state.inside = false; continue; }
                 bool inside = false;
                 var shapes = state.spec.shapes ?? Array.Empty<MapLogicData.Shape>();
@@ -262,10 +266,11 @@ namespace OfficeQuest
                 state.inside = inside;
             }
             suppressFirst = false;
-            foreach (var state in states.Values)
+            for (int i = resetting.Count - 1; i >= 0; i--)
             {
+                var state = resetting[i];
                 if (state.resetAt >= 0 && time >= state.resetAt)
-                { state.resetAt = -1; state.fired = false; }
+                { state.resetAt = -1; state.fired = false; resetting.RemoveAt(i); }
             }
             Drain();
         }
@@ -290,7 +295,7 @@ namespace OfficeQuest
                 rider = train != null ? train.transform : mover != null ? mover.transform : null;
             }
             Vector3 before = rider != null ? rider.position : Vector3.zero;
-            foreach (var state in states.Values)
+            foreach (var state in movers)
             {
                 if (!state.transform.gameObject.activeInHierarchy) continue;
                 state.mover?.Advance(dt);
@@ -331,6 +336,7 @@ namespace OfficeQuest
             {
                 state.fired = true;
                 state.resetAt = state.spec.resetDelay > 0 ? time + state.spec.resetDelay : -1;
+                if (state.resetAt >= 0) resetting.Add(state);
             }
             Drain();
         }
@@ -444,6 +450,9 @@ namespace OfficeQuest
                 return;
             }
             if (input == 8 || input == 9) { s.locked = input == 8; s.door?.ApplyInput(input); return; }
+            // Some changelevel entities are activated by the source's visibility
+            // input before receiving ChangeLevel (26).
+            if (s.spec.kind == "level" && input == 10) { s.enabled = true; return; }
             if (s.mover != null || s.train != null) return;
             if (s.spec.kind == "door") { s.door?.ApplyInput(input); return; }
             if (!s.enabled) return;
@@ -451,7 +460,7 @@ namespace OfficeQuest
             {
                 case "level":
                 case "teleport":
-                    if (input == 0 || input == 1 || input == 33) ActivateTransition(s);
+                    if (input == 0 || input == 1 || input == 26 || input == 33) ActivateTransition(s);
                     break;
                 case "relay":
                     if (input == 0)

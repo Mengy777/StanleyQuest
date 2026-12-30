@@ -67,6 +67,25 @@ public static class StoryRouteTest
                     logic.Tick(Vector3.one * 10000, 10f);
                     Check(destination == (number == 1 ? "map2_UD_MASTER" : "freedom_UD_MASTER"),
                         "Freedom transition failed on map " + number);
+                    if (number == 1)
+                    {
+                        foreach (string name in new[] { "narratortheroom1", "narratortheroom3" })
+                        {
+                            var sceneSpec = data.entities.First(e => e.name == name && e.kind == "scene");
+                            Check(data.entities.Any(e => e.kind == "trigger" &&
+                                (e.links ?? Array.Empty<MapLogicData.Link>()).Any(l => l.target == sceneSpec.node)),
+                                "Missing choice trigger for " + name);
+                            narrative.Reset(); narrative.BeginLevel();
+                            logic.SendInput(sceneSpec.node, 1);
+                            narrative.Tick(Vector3.one * 10000, .01f);
+                            Check(narrative.ActiveCue == sceneSpec.cues[0], "Choice narration failed: " + name);
+                        }
+                        destination = null;
+                        var confusion = data.entities.First(e => e.kind == "button" && e.name == "confusionbutton");
+                        logic.Press(confusion.node);
+                        logic.Tick(Vector3.one * 10000, 10f);
+                        Check(destination == "map_two_UD_MASTER", "Confusion transition failed.");
+                    }
                 }
                 else
                 {
@@ -89,6 +108,8 @@ public static class StoryRouteTest
                 logic.Dispose();
                 UnityEngine.Object.DestroyImmediate(audio);
             }
+            CheckExpansion(4, StanleyMapImporter.Map4Scene, "map_one_UD_MASTER");
+            CheckExpansion(5, StanleyMapImporter.Map5Scene, null);
             Debug.Log("[StoryRouteTest] PASS: office to Map 2, Freedom transition, ending narration and walk trigger.");
         }
         catch (Exception error)
@@ -97,5 +118,43 @@ public static class StoryRouteTest
             if (Application.isBatchMode) EditorApplication.Exit(1);
             throw;
         }
+    }
+
+    private static void CheckExpansion(int number, string scene, string next)
+    {
+        EditorSceneManager.OpenScene(scene);
+        var root = GameObject.Find("Map " + number + " local geometry").transform;
+        var data = MapLogicData.Load(number);
+        var nodes = data.entities.ToDictionary(e => e.node);
+        foreach (var entity in data.entities)
+        {
+            var target = MapLogicData.Resolve(root, entity.path);
+            Check(target != null && target.name == entity.name, "Unresolved expansion entity " + entity.name);
+            foreach (var link in entity.links ?? Array.Empty<MapLogicData.Link>())
+                Check(nodes.ContainsKey(link.target), "Unresolved expansion link.");
+        }
+        var audio = new GameObject("Expansion test audio");
+        var narrative = new NarrativeDirector(root, audio.AddComponent<AudioSource>(), number) { ExternalLogic = true };
+        narrative.BeginLevel();
+        var logic = new MapLogicRuntime(root, data, narrative, null);
+        string destination = null;
+        logic.LevelChangeRequested += value => destination = value;
+        logic.Begin(false);
+        if (next != null)
+        {
+            var level = data.entities.First(e => e.kind == "level" && e.destination == next);
+            logic.SendInput(level.node, 10);
+            logic.SendInput(level.node, 26);
+            Check(destination == next, "Expansion transition failed on map " + number);
+        }
+        else
+        {
+            var sceneSpec = data.entities.First(e => e.kind == "scene" && e.name == "con5");
+            logic.SendInput(sceneSpec.node, 1);
+            narrative.Tick(Vector3.one * 10000, .01f);
+            Check(narrative.ActiveCue == sceneSpec.cues[0], "Confusion restart narration failed.");
+        }
+        logic.Dispose();
+        UnityEngine.Object.DestroyImmediate(audio);
     }
 }

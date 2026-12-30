@@ -46,7 +46,11 @@ namespace OfficeQuest
             name.StartsWith("prop_dynamic : coffee_mug_", StringComparison.OrdinalIgnoreCase) ||
             name.StartsWith("prop_dynamic : pencil", StringComparison.OrdinalIgnoreCase) ||
             name.StartsWith("prop_dynamic : DuctTape", StringComparison.OrdinalIgnoreCase) ||
-            name.StartsWith("prop_dynamic : traincar_clipboard", StringComparison.OrdinalIgnoreCase);
+            name.StartsWith("prop_dynamic : traincar_clipboard", StringComparison.OrdinalIgnoreCase) ||
+            name.StartsWith("prop_static : traincar_clipboard", StringComparison.OrdinalIgnoreCase) ||
+            name.StartsWith("prop_dynamic : box_office_", StringComparison.OrdinalIgnoreCase) ||
+            name.StartsWith("prop_dynamic : office_phone", StringComparison.OrdinalIgnoreCase) ||
+            name.StartsWith("prop_dynamic : telephone_1970", StringComparison.OrdinalIgnoreCase);
 
         public static bool IsEligibleBounds(Bounds bounds)
         {
@@ -67,7 +71,10 @@ namespace OfficeQuest
             body = gameObject.AddComponent<Rigidbody>();
             body.mass = nameHint.IndexOf("pencil", StringComparison.OrdinalIgnoreCase) >= 0 ? .025f :
                 nameHint.IndexOf("clipboard", StringComparison.OrdinalIgnoreCase) >= 0 ? .65f :
-                nameHint.IndexOf("DuctTape", StringComparison.OrdinalIgnoreCase) >= 0 ? .30f : .35f;
+                nameHint.IndexOf("DuctTape", StringComparison.OrdinalIgnoreCase) >= 0 ? .30f :
+                nameHint.IndexOf("box_office", StringComparison.OrdinalIgnoreCase) >= 0 ? .85f :
+                nameHint.IndexOf("phone", StringComparison.OrdinalIgnoreCase) >= 0 ? .55f :
+                nameHint.IndexOf("telephone", StringComparison.OrdinalIgnoreCase) >= 0 ? .70f : .35f;
             body.isKinematic = true;
             body.interpolation = RigidbodyInterpolation.Interpolate;
             body.maxAngularVelocity = 25;
@@ -95,6 +102,15 @@ namespace OfficeQuest
             if (!CanGrab(hand)) return false;
             Vector3 point = colliders[0].ClosestPoint(hand.PalmPosition);
             if ((point - hand.PalmPosition).sqrMagnitude > .10f * .10f) return false;
+            if (first.hand != null && colliders[0] is BoxCollider box)
+            {
+                // A second hand grips the opposite side of larger props.
+                Vector3 firstLocal = Quaternion.Inverse(body.rotation) * (first.hand.PalmPosition - body.position);
+                Vector3 direction = (box.center - firstLocal).normalized;
+                Vector3 local = box.center + Vector3.Scale(box.size * .5f, direction);
+                Vector3 candidate = body.position + body.rotation * local;
+                if ((candidate - hand.PalmPosition).sqrMagnitude < .14f * .14f) point = candidate;
+            }
             var link = new Link
             {
                 hand = hand,

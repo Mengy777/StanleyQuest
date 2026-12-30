@@ -220,18 +220,28 @@ def main():
             trees[i] = t
             entities.append(e)
 
+    names = defaultdict(list)
+    for node, entity in by_go.items():
+        names[entity["name"].casefold()].append(node)
     for e in entities:
         i = e["node"]
         for c in trees[i].get("expandedConnections", []):
             ref = c.get("recipientObject", {})
             target = index.get(ref.get("m_PathID"), -1) if ref.get("m_FileID") == 0 else -1
-            if c.get("recipient") == "!self":
-                target = i
-            if target not in by_go:
-                continue
-            e["links"].append(dict(output=int(c.get("output", 0)), input=int(c.get("input", 0)),
-                                   target=target, delay=max(0., float(c.get("delay", 0))),
-                                   once=bool(c.get("onceOnly", False)), parameter=str(c.get("parameter", ""))))
+            recipient = str(c.get("recipient") or "").casefold()
+            if recipient == "!self":
+                targets = [i]
+            elif target in by_go:
+                targets = [target]
+            elif recipient and not recipient.startswith("!"):
+                # Source-style connections often store only a recipient name.
+                targets = names.get(recipient, [])
+            else:
+                targets = []
+            for target in targets:
+                e["links"].append(dict(output=int(c.get("output", 0)), input=int(c.get("input", 0)),
+                                       target=target, delay=max(0., float(c.get("delay", 0))),
+                                       once=bool(c.get("onceOnly", False)), parameter=str(c.get("parameter", ""))))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(dict(entities=entities), ensure_ascii=False, indent=2), encoding="utf8")
     print("Entities", Counter(e["kind"] for e in entities))

@@ -14,7 +14,7 @@ namespace OfficeQuest
             public Action action;
         }
 
-        private enum Page { Main, Settings, Hands, Body, Credits }
+        private enum Page { Main, Settings, Hands, Body, Comfort, Credits }
         private readonly List<Button> buttons = new List<Button>();
         private Transform root, content;
         private Button hovered;
@@ -28,6 +28,9 @@ namespace OfficeQuest
         private Renderer statusLight;
         private Material statusMaterial, miniatureWall, miniatureScreen;
         public event Action RestartRequested;
+        public event Action<bool> VoiceLanguageChanged;
+        public bool RussianVoice { get; private set; } = true;
+        public int ComfortVignette { get; private set; } = 1;
         public bool IsOpen { get; private set; }
         public bool Subtitles { get; private set; } = true;
         public float TurnAngle { get; private set; } = 30f;
@@ -39,17 +42,21 @@ namespace OfficeQuest
         private bool editRotation;
         public bool FloorTracking { get; set; }
         public float AvatarScale { get; private set; } = 1f;
+        public float HeightOffset { get; private set; }
 
         public HandCalibration GetCalibration(bool left) => left ? leftCalibration : rightCalibration;
 
         public void Initialize(GameObject map)
         {
             environment = map;
+            RussianVoice = PlayerPrefs.GetInt("StanleyQuest.RussianVoice", 1) != 0;
+            ComfortVignette = Mathf.Clamp(PlayerPrefs.GetInt("StanleyQuest.Vignette", 1), 0, 2);
             Subtitles = PlayerPrefs.GetInt("StanleyQuest.Subtitles", 1) != 0;
             TurnAngle = PlayerPrefs.GetInt("StanleyQuest.Turn", 0) == 1 ? 45f : 30f;
             SmoothTurn = PlayerPrefs.GetInt("StanleyQuest.Turn", 0) == 2;
             WalkSpeed = PlayerPrefs.GetInt("StanleyQuest.SlowWalk", 0) != 0 ? 1.1f : 1.65f;
             AvatarScale = Mathf.Clamp(PlayerPrefs.GetFloat("StanleyQuest.AvatarScale", 1f), .85f, 1.15f);
+            HeightOffset = Mathf.Clamp(PlayerPrefs.GetFloat("StanleyQuest.HeightOffset", 0), -.2f, .4f);
             Vector3 legacy = new Vector3(PlayerPrefs.GetFloat("StanleyQuest.HandX", 0),
                 PlayerPrefs.GetFloat("StanleyQuest.HandY", 0), PlayerPrefs.GetFloat("StanleyQuest.HandZ", 0));
             leftCalibration = LoadCalibration("Left", new HandCalibration {
@@ -212,6 +219,14 @@ namespace OfficeQuest
                 new Vector3(.16f, .12f, .06f), statusMaterial);
             MiniPart("Monitor screen", PrimitiveType.Cube, new Vector3(.02f, -.01f, .086f),
                 new Vector3(.13f, .085f, .009f), miniatureScreen);
+            MiniPart("Keyboard", PrimitiveType.Cube, new Vector3(.02f, -.073f, -.007f),
+                new Vector3(.19f, .014f, .055f), miniatureWall);
+            MiniPart("Telephone", PrimitiveType.Cube, new Vector3(-.13f, -.07f, .035f),
+                new Vector3(.065f, .025f, .080f), statusMaterial);
+            MiniPart("Coffee mug", PrimitiveType.Cylinder, new Vector3(.17f, -.063f, .04f),
+                new Vector3(.042f, .033f, .042f), miniatureWall);
+            MiniPart("Paper", PrimitiveType.Cube, new Vector3(-.08f, -.079f, -.01f),
+                new Vector3(.055f, .003f, .065f), miniatureScreen);
         }
 
         private void MiniPart(string name, PrimitiveType type, Vector3 pos, Vector3 size, Material material)
@@ -270,21 +285,38 @@ namespace OfficeQuest
             }
             else if (page == Page.Settings)
             {
-                AddButton(.07f, "Субтитры  ·  " + (Subtitles ? "Вкл" : "Выкл"), () =>
+                AddButton(.13f, "Субтитры  ·  " + (Subtitles ? "Вкл" : "Выкл"), () =>
                 { Subtitles = !Subtitles; SaveSettings(); Draw(); });
-                AddButton(-.045f, "Поворот  ·  " + (SmoothTurn ? "Плавный" : TurnAngle.ToString("0") + "°"), () =>
+                AddButton(.01f, "Поворот  ·  " + (SmoothTurn ? "Плавный" : TurnAngle.ToString("0") + "°"), () =>
                 {
                     if (SmoothTurn) { SmoothTurn = false; TurnAngle = 30; }
                     else if (TurnAngle == 30) TurnAngle = 45;
                     else SmoothTurn = true;
                     SaveSettings(); Draw();
                 });
-                AddButton(-.16f, "Ходьба  ·  " + (WalkSpeed > 1.5f ? "Обычная" : "Медленная"),
+                AddButton(-.11f, "Ходьба  ·  " + (WalkSpeed > 1.5f ? "Обычная" : "Медленная"),
                     () => { WalkSpeed = WalkSpeed > 1.5f ? 1.1f : 1.65f; SaveSettings(); Draw(); });
-                AddButton(-.275f, "Положение рук", () => { page = Page.Hands; Draw(); });
-                AddButton(-.39f, "Начать заново", () => { RestartRequested?.Invoke(); Close(); });
-                AddButton(-.505f, "Выход", Quit);
-                AddButton(-.62f, "Назад", () => { page = Page.Main; Draw(); });
+                AddButton(-.23f, "Озвучка  ·  " + (RussianVoice ? "Русская" : "English"), () =>
+                { RussianVoice = !RussianVoice; SaveSettings(); VoiceLanguageChanged?.Invoke(RussianVoice); Draw(); });
+                AddButton(-.35f, "Комфорт VR", () => { page = Page.Comfort; Draw(); });
+                AddButton(-.47f, "Положение рук", () => { page = Page.Hands; Draw(); });
+                AddButton(-.59f, "Назад", () => { page = Page.Main; Draw(); });
+
+            }
+            else if (page == Page.Comfort)
+            {
+                AddButton(.10f, "Затемнение  ·  " + new[] { "Выкл", "Мягкое", "Сильное" }[ComfortVignette], () =>
+                { ComfortVignette = (ComfortVignette + 1) % 3; SaveSettings(); Draw(); });
+                AddButton(-.04f, "Поворот  ·  " + (SmoothTurn ? "Плавный" : TurnAngle.ToString("0") + "°"), () =>
+                {
+                    if (SmoothTurn) { SmoothTurn = false; TurnAngle = 30; }
+                    else if (TurnAngle == 30) TurnAngle = 45;
+                    else SmoothTurn = true;
+                    SaveSettings(); Draw();
+                });
+                AddButton(-.18f, "Выход", Quit);
+                AddButton(-.32f, "Начать заново", () => { RestartRequested?.Invoke(); Close(); });
+                AddButton(-.46f, "Назад", () => { page = Page.Settings; Draw(); });
             }
             else if (page == Page.Hands)
             {
@@ -307,7 +339,7 @@ namespace OfficeQuest
             }
             else if (page == Page.Body)
             {
-                AddButton(.07f, FloorTracking ? "Измерить стоя" : "Нет трекинга пола", () =>
+                AddButton(.13f, FloorTracking ? "Измерить рост" : "Нет трекинга пола", () =>
                 {
                     if (FloorTracking && menuHead != null)
                     {
@@ -315,12 +347,14 @@ namespace OfficeQuest
                         SaveSettings(); Draw();
                     }
                 });
-                AddButton(-.06f, "Крупнее", () => { AvatarScale = Mathf.Min(1.15f, AvatarScale + .02f); SaveSettings(); Draw(); });
-                AddButton(-.19f, "Мельче", () => { AvatarScale = Mathf.Max(.85f, AvatarScale - .02f); SaveSettings(); Draw(); });
-                AddButton(-.32f, "Сбросить", () => { AvatarScale = 1f; SaveSettings(); Draw(); });
-                AddButton(-.45f, "Назад", () => { page = Page.Hands; Draw(); });
+                AddButton(.01f, "Выше", () => { HeightOffset = Mathf.Min(.4f, HeightOffset + .05f); SaveSettings(); Draw(); });
+                AddButton(-.11f, "Ниже", () => { HeightOffset = Mathf.Max(-.2f, HeightOffset - .05f); SaveSettings(); Draw(); });
+                AddButton(-.23f, "Крупнее тело", () => { AvatarScale = Mathf.Min(1.15f, AvatarScale + .02f); SaveSettings(); Draw(); });
+                AddButton(-.35f, "Мельче тело", () => { AvatarScale = Mathf.Max(.85f, AvatarScale - .02f); SaveSettings(); Draw(); });
+                AddButton(-.47f, "Сбросить", () => { AvatarScale = 1f; HeightOffset = 0; SaveSettings(); Draw(); });
+                AddButton(-.59f, "Назад", () => { page = Page.Hands; Draw(); });
                 var value = MenuText(content, new Vector3(.43f, -.22f, -.014f), 1.1f, .24f, Color.white, true, 2);
-                value.SetText("Масштаб тела\n" + Mathf.RoundToInt(AvatarScale * 100) + "%");
+                value.SetText("Тело  " + Mathf.RoundToInt(AvatarScale * 100) + "%\nВысота  " + Mathf.RoundToInt(HeightOffset * 100) + " см");
             }
             else
             {
@@ -350,9 +384,12 @@ namespace OfficeQuest
         private void SaveSettings()
         {
             PlayerPrefs.SetInt("StanleyQuest.Subtitles", Subtitles ? 1 : 0);
+            PlayerPrefs.SetInt("StanleyQuest.RussianVoice", RussianVoice ? 1 : 0);
+            PlayerPrefs.SetInt("StanleyQuest.Vignette", ComfortVignette);
             PlayerPrefs.SetInt("StanleyQuest.Turn", SmoothTurn ? 2 : TurnAngle == 45 ? 1 : 0);
             PlayerPrefs.SetInt("StanleyQuest.SlowWalk", WalkSpeed < 1.5f ? 1 : 0);
             PlayerPrefs.SetFloat("StanleyQuest.AvatarScale", AvatarScale);
+            PlayerPrefs.SetFloat("StanleyQuest.HeightOffset", HeightOffset);
             SaveCalibration("Left", leftCalibration);
             SaveCalibration("Right", rightCalibration);
             PlayerPrefs.Save();

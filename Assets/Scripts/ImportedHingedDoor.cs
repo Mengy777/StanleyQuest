@@ -64,8 +64,13 @@ namespace OfficeQuest
             {
                 case 6:
                     if (locked || !enabledForUse) return;
+                    if (!Mathf.Approximately(target, openingAngle))
+                        OfficeSoundscape.PlayAt(transform.position, OfficeSoundscape.Effect.Door, .35f);
                     target = openingAngle; Output?.Invoke(40); break;
-                case 7: target = 0; Output?.Invoke(41); break;
+                case 7:
+                    if (!Mathf.Approximately(target, 0))
+                        OfficeSoundscape.PlayAt(transform.position, OfficeSoundscape.Effect.Door, .30f);
+                    target = 0; Output?.Invoke(41); break;
                 case 8: locked = true; break;
                 case 9: locked = false; break;
                 case 10: SetDrawing(true); break;

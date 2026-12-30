@@ -27,7 +27,7 @@ namespace OfficeQuest
         private readonly Binding left = new Binding();
         private readonly Binding right = new Binding();
 
-        public Ray GetRay(bool isLeft, Transform rig, Transform grip, bool floorOrigin)
+        public Ray GetRay(bool isLeft, Transform rig, Transform grip, bool floorOrigin, float heightOffset = 0)
         {
             Binding binding = isLeft ? left : right;
             binding.Bind(isLeft ? XRController.leftHand : XRController.rightHand);
@@ -39,6 +39,7 @@ namespace OfficeQuest
                 {
                     Vector3 position = binding.position.ReadValue();
                     if (!floorOrigin) position += Vector3.up * 1.65f;
+                    position += Vector3.up * heightOffset;
                     return new Ray(rig.TransformPoint(position), rig.rotation * rotation * Vector3.forward);
                 }
             }

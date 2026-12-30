@@ -66,7 +66,9 @@ public static class StanleyQuestBuild
         if (AssetDatabase.LoadAssetAtPath<SceneAsset>(StanleyMapImporter.ScenePath) == null)
             throw new FileNotFoundException("Import local Map 1 first.");
         if (AssetDatabase.LoadAssetAtPath<SceneAsset>(StanleyMapImporter.Map2Scene) == null ||
-            AssetDatabase.LoadAssetAtPath<SceneAsset>(StanleyMapImporter.Map3Scene) == null)
+            AssetDatabase.LoadAssetAtPath<SceneAsset>(StanleyMapImporter.Map3Scene) == null ||
+            AssetDatabase.LoadAssetAtPath<SceneAsset>(StanleyMapImporter.Map4Scene) == null ||
+            AssetDatabase.LoadAssetAtPath<SceneAsset>(StanleyMapImporter.Map5Scene) == null)
             throw new FileNotFoundException("Import local Map 2 and the Freedom ending first.");
         BuildScene(StanleyMapImporter.ScenePath, "com.stanleyquest.prototype", "StanleyQuest", "StanleyQuest.apk");
     }
@@ -114,7 +116,8 @@ public static class StanleyQuestBuild
         var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
         {
             scenes = scenePath == StanleyMapImporter.ScenePath
-                ? new[] { scenePath, StanleyMapImporter.Map2Scene, StanleyMapImporter.Map3Scene }
+                ? new[] { scenePath, StanleyMapImporter.Map2Scene, StanleyMapImporter.Map3Scene,
+                    StanleyMapImporter.Map4Scene, StanleyMapImporter.Map5Scene }
                 : new[] { scenePath },
             locationPathName = staging,
             target = BuildTarget.Android,

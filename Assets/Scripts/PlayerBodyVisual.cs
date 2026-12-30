@@ -13,7 +13,9 @@ namespace OfficeQuest
         private readonly StanleyAvatar avatar;
         public bool UsesOriginalModel => avatar != null;
         private float yaw, scale = 1f;
-        private Vector3 lean;
+        private Vector3 lean, lastHead;
+        private float gaitPhase, gaitWeight;
+        private bool haveHead;
         private bool initialized;
         public float Reach => .60f * scale;
         private readonly Mesh torsoMesh, shirtMesh;
@@ -66,8 +68,18 @@ namespace OfficeQuest
                 float delta = Mathf.DeltaAngle(yaw, headYaw);
                 if (Mathf.Abs(delta) > 35f) yaw = headYaw - Mathf.Sign(delta) * 35f;
             }
-            torso.localPosition = space.InverseTransformPoint(head.position) + lean;
-            torso.localRotation = Quaternion.Euler(0, yaw, 0);
+            Vector3 travel = head.position - lastHead;
+            travel.y = 0;
+            float distance = haveHead ? travel.magnitude : 0;
+            lastHead = head.position; haveHead = true;
+            if (distance > .25f) { distance = 0; gaitWeight = 0; }
+            gaitPhase += distance * (2 * Mathf.PI / 1.36f);
+            float speed = distance / Mathf.Max(.001f, dt);
+            gaitWeight = Mathf.MoveTowards(gaitWeight, Mathf.Clamp01(speed / 1.4f), dt * 3);
+            float sway = Mathf.Sin(gaitPhase) * gaitWeight;
+            torso.localPosition = space.InverseTransformPoint(head.position) + lean +
+                Quaternion.Euler(0, yaw, 0) * new Vector3(sway * .009f, -Mathf.Abs(sway) * .006f, 0);
+            torso.localRotation = Quaternion.Euler(0, yaw + sway * 2.2f, -sway * 1.1f);
             torso.localScale = Vector3.one * scale;
         }
 
@@ -89,8 +101,8 @@ namespace OfficeQuest
             if (!l && !r)
             {
                 left.Visible(false); right.Visible(false);
-                initialized = false;
-                lean = Vector3.zero;
+                initialized = haveHead = false;
+                lean = Vector3.zero; gaitWeight = 0;
                 return;
             }
             Quaternion rot = Quaternion.Euler(0, yaw, 0);

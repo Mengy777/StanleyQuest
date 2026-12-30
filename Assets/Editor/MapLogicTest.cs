@@ -35,7 +35,7 @@ public static class MapLogicTest
                 if (e.kind == "scene")
                     foreach (string cue in e.cues)
                         if (data.entities.Any(src => src.links.Any(l => l.target == e.node && (l.input == 0 || l.input == 1))))
-                            Check(File.Exists("Assets/ThirdPartyGameData/Resources/StoryAudio/" + cue.ToLowerInvariant() + ".wav"),
+                            Check(StoryVoiceBankTest.HasEnglish(cue),
                                 "Missing voice: " + cue);
             }
             var office = data.entities.First(e => e.kind == "door" && e.name == "427door");

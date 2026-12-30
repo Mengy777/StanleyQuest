@@ -14,8 +14,29 @@ namespace OfficeQuest
         public MapSurfaceRepair(GameObject map)
         {
             if (map == null) return;
+            var world = new Dictionary<Mesh, List<MeshRenderer>>();
             foreach (var renderer in map.GetComponentsInChildren<MeshRenderer>(true))
             {
+                if (renderer.name == "static world geo" &&
+                    renderer.TryGetComponent<MeshFilter>(out var filter) && filter.sharedMesh != null)
+                {
+                    if (!world.TryGetValue(filter.sharedMesh, out var same))
+                        world[filter.sharedMesh] = same = new List<MeshRenderer>();
+                    bool duplicate = false;
+                    foreach (var other in same)
+                    {
+                        if (other.localToWorldMatrix != renderer.localToWorldMatrix ||
+                            other.lightmapIndex != renderer.lightmapIndex ||
+                            other.lightmapScaleOffset != renderer.lightmapScaleOffset) continue;
+                        var a = other.sharedMaterials; var b = renderer.sharedMaterials;
+                        if (a.Length != b.Length) continue;
+                        bool equal = true;
+                        for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) { equal = false; break; }
+                        if (equal) { duplicate = true; break; }
+                    }
+                    if (duplicate) renderer.enabled = false;
+                    else same.Add(renderer);
+                }
                 if (renderer.gameObject.name != "info_overlay") continue;
                 var materials = renderer.sharedMaterials;
                 bool changed = false;

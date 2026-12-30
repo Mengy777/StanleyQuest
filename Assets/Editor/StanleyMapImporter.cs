@@ -16,6 +16,10 @@ public static class StanleyMapImporter
     public const string Map2Scene = Map2Root + "/Map2VR.unity";
     public const string Map3Root = "Assets/ThirdPartyGameData/Map3";
     public const string Map3Scene = Map3Root + "/Map3VR.unity";
+    public const string Map4Root = "Assets/ThirdPartyGameData/Map4";
+    public const string Map4Scene = Map4Root + "/Map4VR.unity";
+    public const string Map5Root = "Assets/ThirdPartyGameData/Map5";
+    public const string Map5Scene = Map5Root + "/Map5VR.unity";
 
     [Serializable] private sealed class MapData
     {
@@ -110,10 +114,16 @@ public static class StanleyMapImporter
         ImportAdditionalMap(3);
     }
 
+    [MenuItem("StanleyQuest/Import local Confusion route")]
+    public static void ImportMap4() => ImportAdditionalMap(4);
+
+    [MenuItem("StanleyQuest/Import local Confusion restart")]
+    public static void ImportMap5() => ImportAdditionalMap(5);
+
     private static void ImportAdditionalMap(int number)
     {
-        string root = number == 2 ? Map2Root : Map3Root;
-        string scenePath = number == 2 ? Map2Scene : Map3Scene;
+        string root = number == 2 ? Map2Root : number == 3 ? Map3Root : number == 4 ? Map4Root : Map5Root;
+        string scenePath = number == 2 ? Map2Scene : number == 3 ? Map3Scene : number == 4 ? Map4Scene : Map5Scene;
         if (!File.Exists(root + "/map.json") || !File.Exists(root + "/meshes.bytes"))
             throw new FileNotFoundException("Export local Map " + number + " first.");
         if (!Application.isBatchMode && !EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
@@ -342,7 +352,7 @@ public static class StanleyMapImporter
             if (!menu && node.parent < 0 && node.name.StartsWith("Area_", StringComparison.Ordinal))
             {
                 string[] parts = node.name.Split('_');
-                if (parts.Length > 1 && int.TryParse(parts[1], out int area) &&
+                if (mapNumber <= 3 && parts.Length > 1 && int.TryParse(parts[1], out int area) &&
                     (mapNumber == 2 ? area > 1 : area > 6 && area != 27))
                     streamingAreas.Add(obj.transform);
             }
@@ -550,15 +560,28 @@ public static class StanleyMapImporter
         ValidateAndBuild();
     }
 
+    public static void ImportExpandedAndBuild()
+    {
+        if (!File.Exists(Map4Scene)) ImportMap4();
+        EditorUtility.UnloadUnusedAssetsImmediate();
+        if (!File.Exists(Map5Scene)) ImportMap5();
+        EditorUtility.UnloadUnusedAssetsImmediate();
+        ValidateAndBuild();
+    }
+
     public static void ImportStoryMaps()
     {
         ImportMap2();
         ImportMap3();
+        if (File.Exists(Map4Root + "/map.json")) ImportMap4();
+        if (File.Exists(Map5Root + "/map.json")) ImportMap5();
         StoryRouteTest.Run();
     }
 
     public static void ValidateAndBuild()
     {
+        WorldMeshRepair.Run();
+        StoryVoiceBankTest.Run();
         StanleyUpdateTest.Run();
         HandSystemTest.Run();
         NarrativeTest.Run();

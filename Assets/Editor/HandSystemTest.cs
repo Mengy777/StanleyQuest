@@ -14,10 +14,11 @@ public static class HandSystemTest
     public static void ValidateScenes()
     {
         int total = 0;
-        for (int number = 1; number <= 3; number++)
+        for (int number = 1; number <= 5; number++)
         {
             string path = number == 1 ? StanleyMapImporter.ScenePath :
-                number == 2 ? StanleyMapImporter.Map2Scene : StanleyMapImporter.Map3Scene;
+                number == 2 ? StanleyMapImporter.Map2Scene : number == 3 ? StanleyMapImporter.Map3Scene :
+                number == 4 ? StanleyMapImporter.Map4Scene : StanleyMapImporter.Map5Scene;
             EditorSceneManager.OpenScene(path);
             var map = GameObject.Find("Map " + number + " local geometry");
             Check(map != null, "Missing playable map " + number);

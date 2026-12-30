@@ -33,7 +33,7 @@ def main():
         wanted.update(linked_cues(args.logic))
     wanted.update(f"intro_{part}_{i:02d}" for part in (1, 2) for i in range(7))
     wanted.add("two_doors_right_00")
-    if any(not re.fullmatch(r"[a-z0-9_]+", name) for name in wanted):
+    if any(not re.fullmatch(r"[a-z0-9_-]+", name) for name in wanted):
         raise ValueError("Invalid narration identifier")
     args.work.mkdir(parents=True, exist_ok=True)
     args.output.mkdir(parents=True, exist_ok=True)

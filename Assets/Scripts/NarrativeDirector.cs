@@ -49,7 +49,8 @@ namespace OfficeQuest
         private bool hasLeftPassage, hasRightPassage;
         private int selectedPassage;
         private Line currentLine;
-        private float remaining, elapsed;
+        private float remaining, elapsed, captionScale = 1f;
+        private bool russianVoice;
         private bool started, paused, openingFinished, suppressCurrentVolumes;
         public string Caption { get; private set; } = "";
         public string ActiveCue { get; private set; } = "";
@@ -70,6 +71,7 @@ namespace OfficeQuest
         {
             this.map = map;
             voice = voiceSource;
+            russianVoice = PlayerPrefs.GetInt("StanleyQuest.RussianVoice", 1) != 0;
             if (map != null)
             {
                 foreach (var child in map.GetComponentsInChildren<Transform>(true))
@@ -86,7 +88,7 @@ namespace OfficeQuest
                     }
                 }
             }
-            foreach (string resource in new[] { "Story/Map1Lines", "Story/Map2Lines", "Story/Map3Lines" })
+            foreach (string resource in new[] { "Story/Map1Lines", "Story/Map2Lines", "Story/Map3Lines", "Story/Map4Lines", "Story/Map5Lines" })
             {
                 var localLines = Resources.Load<TextAsset>(resource);
                 if (localLines == null) continue;
@@ -120,6 +122,8 @@ namespace OfficeQuest
             }
             return root;
         }
+
+        public void SetRussianVoice(bool value) => russianVoice = value;
 
         public void Begin()
         {
@@ -329,12 +333,35 @@ namespace OfficeQuest
             ActiveCue = cue;
             elapsed = 0;
             lines.TryGetValue(cue, out currentLine);
-            if (!clips.TryGetValue(cue, out AudioClip clip))
+            AudioClip clip = null;
+            bool localized = false;
+            if (russianVoice)
             {
-                clip = Resources.Load<AudioClip>("StoryAudio/" + cue);
-                clips[cue] = clip;
+                clip = StoryVoiceBank.Get(cue, true);
+                if (clip == null)
+                {
+                    string key = "ru:" + cue;
+                    if (!clips.TryGetValue(key, out clip))
+                        clips[key] = clip = Resources.Load<AudioClip>("StoryVoiceRu/" + cue);
+                }
+                localized = clip != null;
             }
+            if (clip == null)
+            {
+                clip = StoryVoiceBank.Get(cue, false);
+                if (clip == null)
+                {
+                    string key = "en:" + cue;
+                    if (!clips.TryGetValue(key, out clip))
+                        clips[key] = clip = Resources.Load<AudioClip>("StoryAudio/" + cue);
+                }
+            }
+            captionScale = localized && currentLine != null && clip.length > 0
+                ? currentLine.seconds / clip.length : 1f;
             remaining = clip != null ? clip.length : currentLine != null ? currentLine.seconds : 0;
+            // The opening film has fixed visual timing. Keep its authored slots.
+            if (localized && cue.StartsWith("intro_1_", StringComparison.Ordinal) && currentLine != null)
+                remaining = Mathf.Max(remaining, currentLine.seconds);
             if (voice != null && Application.isPlaying)
             {
                 voice.Stop();
@@ -348,7 +375,7 @@ namespace OfficeQuest
             Caption = currentLine?.text ?? "";
             if (currentLine?.segments == null) return;
             foreach (var segment in currentLine.segments)
-                if (segment.start <= elapsed) Caption = segment.text ?? "";
+                if (segment.start <= elapsed * captionScale) Caption = segment.text ?? "";
         }
 
         public void Reset()

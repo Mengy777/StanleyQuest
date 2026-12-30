@@ -45,8 +45,8 @@ public static class NarrativeTest
             Check(glass.All(material => material.color.a > 0 && material.color.a < .3f &&
                 material.GetFloat("_ZWrite") == 0 && material.GetFloat("_Cull") == (float)CullMode.Off &&
                 material.renderQueue == (int)RenderQueue.Transparent), "Window glass is opaque.");
-            Check(Resources.Load<AudioClip>("StoryAudio/intro_1_00") != null, "Opening voice is missing.");
-            Check(Resources.Load<AudioClip>("StoryAudio/two_doors_00") != null, "Door narration is missing.");
+            Check(StoryVoiceBankTest.HasEnglish("intro_1_00"), "Opening voice is missing.");
+            Check(StoryVoiceBankTest.HasEnglish("two_doors_00"), "Door narration is missing.");
             Check(Array.Exists(root.GetComponentsInChildren<Transform>(true), t => t.name == "officeCentrance_EasyPortal") &&
                 Array.Exists(root.GetComponentsInChildren<Transform>(true), t => t.name == "officeCexit_EasyPortal") &&
                 Array.Exists(root.GetComponentsInChildren<Transform>(true), t => t.name == "rightdoor1_EasyPortal") &&

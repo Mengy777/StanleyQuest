@@ -18,6 +18,9 @@ namespace OfficeQuest
         private CharacterController body;
         private VrHud hud;
         private VrMainMenu menu;
+        private VrComfort comfort;
+        private OfficeSoundscape soundscape;
+        private OfficeWorldLife worldLife;
         private NarrativeDirector narrative;
         private VrOpening opening;
         private OfficePortals portals;
@@ -183,6 +186,7 @@ namespace OfficeQuest
             pointer = new VrPointer();
             otherPointer = new VrPointer();
             hud = new VrHud(head);
+            comfort = new VrComfort(head);
             if (importedEnvironment)
             {
                 menu = gameObject.AddComponent<VrMainMenu>();
@@ -197,6 +201,9 @@ namespace OfficeQuest
                 voice.spatialBlend = 0f;
                 voice.volume = .85f;
                 narrative = new NarrativeDirector(map != null ? map.transform : null, voice, mapNumber);
+                menu.VoiceLanguageChanged += narrative.SetRussianVoice;
+                soundscape = new OfficeSoundscape(rig, map);
+                worldLife = new OfficeWorldLife(map);
                 if (mapNumber == 1) opening = new VrOpening();
                 var logicData = MapLogicData.Load(mapNumber);
                 portals = new OfficePortals(map != null ? map.transform : null, view, logicData);
@@ -275,6 +282,7 @@ namespace OfficeQuest
             }
             if (pendingDestination != null)
             {
+                comfort?.Pulse();
                 Vector3 direction = Vector3.ProjectOnPlane(pendingOrientation.forward, Vector3.up);
                 Quaternion rotation = direction.sqrMagnitude > .01f
                     ? Quaternion.LookRotation(direction, Vector3.up) : rig.rotation;
@@ -340,14 +348,14 @@ namespace OfficeQuest
                 if (!leftTracked) pointerLeft = false;
                 if (!rightTracked && leftTracked) pointerLeft = true;
                 if (pointerLeft && leftTracked)
-                    aimRay = controllerAim.GetRay(true, rig, leftGrip, floorOrigin);
+                    aimRay = controllerAim.GetRay(true, rig, leftGrip, floorOrigin, menu != null ? menu.HeightOffset : 0);
                 else if (rightTracked)
-                    aimRay = controllerAim.GetRay(false, rig, rightGrip, floorOrigin);
+                    aimRay = controllerAim.GetRay(false, rig, rightGrip, floorOrigin, menu != null ? menu.HeightOffset : 0);
                 if (leftTracked && rightTracked)
                 {
                     hasOtherRay = true;
-                    otherRay = pointerLeft ? controllerAim.GetRay(false, rig, rightGrip, floorOrigin)
-                        : controllerAim.GetRay(true, rig, leftGrip, floorOrigin);
+                    otherRay = pointerLeft ? controllerAim.GetRay(false, rig, rightGrip, floorOrigin, menu != null ? menu.HeightOffset : 0)
+                        : controllerAim.GetRay(true, rig, leftGrip, floorOrigin, menu != null ? menu.HeightOffset : 0);
                 }
                 previousLeft = lt;
                 previousRight = rt;
@@ -405,6 +413,8 @@ namespace OfficeQuest
                 }
                 if (menu.IsOpen)
                 {
+                    comfort?.Hide();
+                    soundscape?.Stop();
                     portals?.ResetTracking();
                     narrative?.SetPaused(true);
                     opening?.SetPaused(true);
@@ -457,7 +467,7 @@ namespace OfficeQuest
                 return;
             }
             view.backgroundColor = new Color(.12f, .18f, .22f);
-            areaVisibility?.UpdateVisible(head.position, portals);
+            worldLife?.Tick(Time.unscaledTime);
             mapLogic?.AdvanceMovers(rig, body, Time.unscaledDeltaTime);
 
             Vector3 forward = Vector3.ProjectOnPlane(head.forward, Vector3.up).normalized;
@@ -474,6 +484,9 @@ namespace OfficeQuest
                 if (walkGuard.Recover(rig, body, head)) portals?.ResetTracking();
             }
             body.Move(motion + Vector3.down * (0.4f * Time.deltaTime));
+            comfort?.Tick(step.magnitude, Quaternion.Angle(originBefore.rotation, rig.rotation),
+                menu != null ? menu.ComfortVignette : 0, Time.unscaledDeltaTime);
+            soundscape?.Tick(rig.position, body.isGrounded, step.magnitude, Time.unscaledDeltaTime);
             portals?.Traverse(rig, head, body, Time.unscaledDeltaTime);
             if (xr)
             {
@@ -490,12 +503,12 @@ namespace OfficeQuest
                 UpdatePhysicalHand(InputDevices.GetDeviceAtXRNode(XRNode.LeftHand), leftGrip, leftPhysics, true);
                 UpdatePhysicalHand(InputDevices.GetDeviceAtXRNode(XRNode.RightHand), rightGrip, rightPhysics, false);
                 if (pointerLeft && leftPhysics.Tracked)
-                    aimRay = controllerAim.GetRay(true, rig, leftGrip, floorOrigin);
+                    aimRay = controllerAim.GetRay(true, rig, leftGrip, floorOrigin, menu != null ? menu.HeightOffset : 0);
                 else if (rightPhysics.Tracked)
-                    aimRay = controllerAim.GetRay(false, rig, rightGrip, floorOrigin);
+                    aimRay = controllerAim.GetRay(false, rig, rightGrip, floorOrigin, menu != null ? menu.HeightOffset : 0);
                 if (hasOtherRay)
-                    otherRay = pointerLeft ? controllerAim.GetRay(false, rig, rightGrip, floorOrigin)
-                        : controllerAim.GetRay(true, rig, leftGrip, floorOrigin);
+                    otherRay = pointerLeft ? controllerAim.GetRay(false, rig, rightGrip, floorOrigin, menu != null ? menu.HeightOffset : 0)
+                        : controllerAim.GetRay(true, rig, leftGrip, floorOrigin, menu != null ? menu.HeightOffset : 0);
             }
             areaVisibility?.UpdateVisible(head.position, portals);
             focused = null;
@@ -523,7 +536,7 @@ namespace OfficeQuest
             else otherPointer.Hide();
             if (interact && focused != null)
             {
-                audioSource.PlayOneShot(clickSound, 0.3f);
+
                 if (xr) (pointerLeft ? leftPhysics : rightPhysics).InteractionFeedback();
                 focused.InvokeAction();
             }
@@ -596,6 +609,8 @@ namespace OfficeQuest
         {
             string key = (destination ?? "").ToLowerInvariant();
             if (key == "map2_ud_master") pendingLevel = "Map2VR";
+            else if (key == "map_two_ud_master") pendingLevel = "Map4VR";
+            else if (key == "map_one_ud_master") pendingLevel = "Map5VR";
             else if (key == "freedom_ud_master") pendingLevel = "Map3VR";
             else if (key == "map1_ud_master") pendingLevel = "Map1VR";
             else
@@ -620,7 +635,13 @@ namespace OfficeQuest
         private void OnDestroy()
         {
             Application.onBeforeRender -= BeforeRender;
-            if (menu != null) menu.RestartRequested -= RestartLevel;
+            if (menu != null)
+            {
+                menu.RestartRequested -= RestartLevel;
+                if (narrative != null) menu.VoiceLanguageChanged -= narrative.SetRussianVoice;
+            }
+            comfort?.Dispose();
+            soundscape?.Dispose();
             opening?.Dispose();
             if (narrative != null) narrative.SceneFinished -= OnEndingScene;
             ending?.Dispose();
@@ -646,7 +667,7 @@ namespace OfficeQuest
         private void ApplyPose(UnityEngine.XR.InputDevice device, Transform target)
         {
             if (device.TryGetFeatureValue(CommonUsages.devicePosition, out Vector3 pos))
-                target.localPosition = pos + (floorOrigin ? Vector3.zero : Vector3.up * EyeHeight);
+                target.localPosition = pos + Vector3.up * ((floorOrigin ? 0 : EyeHeight) + (menu != null ? menu.HeightOffset : 0));
             if (device.TryGetFeatureValue(CommonUsages.deviceRotation, out Quaternion rot))
                 target.localRotation = rot;
         }
@@ -690,7 +711,7 @@ namespace OfficeQuest
             if (!IsGripTracked(device) ||
                 !device.TryGetFeatureValue(CommonUsages.devicePosition, out Vector3 position) ||
                 !device.TryGetFeatureValue(CommonUsages.deviceRotation, out Quaternion rotation)) return;
-            if (!floorOrigin) position += Vector3.up * EyeHeight;
+            position += Vector3.up * ((floorOrigin ? 0 : EyeHeight) + (menu != null ? menu.HeightOffset : 0));
             hand.SampleBeforeRender(new Pose(rig.TransformPoint(position), rig.rotation * rotation),
                 menu != null ? menu.GetCalibration(left) : default, playerBody.Shoulder(head, left), playerBody.Reach);
         }

@@ -14,7 +14,12 @@ namespace OfficeQuest
             action = callback;
         }
 
-        public void InvokeAction() => action?.Invoke();
+        public void InvokeAction()
+        {
+            if (action == null) return;
+            OfficeSoundscape.PlayAt(transform.position, OfficeSoundscape.Effect.Button, .22f);
+            action.Invoke();
+        }
     }
 
     public sealed class SwingDoor : MonoBehaviour
