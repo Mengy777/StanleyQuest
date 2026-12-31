@@ -88,7 +88,7 @@ namespace OfficeQuest
                     }
                 }
             }
-            foreach (string resource in new[] { "Story/Map1Lines", "Story/Map2Lines", "Story/Map3Lines", "Story/Map4Lines", "Story/Map5Lines" })
+            foreach (string resource in new[] { "Story/Map" + mapNumber + "Lines" })
             {
                 var localLines = Resources.Load<TextAsset>(resource);
                 if (localLines == null) continue;

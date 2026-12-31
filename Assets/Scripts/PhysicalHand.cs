@@ -12,6 +12,7 @@ namespace OfficeQuest
         private const float Mass = .55f, MaxForce = 145f, MaxTorque = 4f;
         private Rigidbody body;
         private HandVisual visual;
+        private FingerContactRig fingerContacts;
         private Collider[] shapes;
         private bool left, tracking, hasTarget, restoreInterpolation;
         private Pose target, previousTarget;
@@ -57,8 +58,12 @@ namespace OfficeQuest
             float side = left ? -1f : 1f;
             AddBox(proxy.transform, new Vector3(-side * .024f, .002f, .057f), new Vector3(.046f, .068f, .082f));
             AddCapsule(proxy.transform, new Vector3(-side * .012f, 0, .012f), .022f, .059f);
-            AddCapsule(proxy.transform, new Vector3(-side * .025f, .002f, .117f), .025f, .073f);
-            AddCapsule(proxy.transform, new Vector3(-side * .038f, .047f, .073f), .013f, .046f);
+            fingerContacts = FingerContactRig.Create(proxy.transform, left, Material());
+            if (fingerContacts == null)
+            {
+                AddCapsule(proxy.transform, new Vector3(-side * .025f, .002f, .117f), .025f, .073f);
+                AddCapsule(proxy.transform, new Vector3(-side * .038f, .047f, .073f), .013f, .046f);
+            }
             shapes = proxy.GetComponentsInChildren<Collider>();
             foreach (var shape in shapes)
             {
@@ -258,6 +263,7 @@ namespace OfficeQuest
                 restoreInterpolation = false;
             }
             float dt = Time.fixedDeltaTime;
+            if (visual != null) fingerContacts?.UpdatePose(visual.GripPose, visual.TriggerPose, visual.ThumbPose);
             RestoreClearCollisions();
             HandAnatomy.DrivePosition(body, target.position, targetVelocity, 42f, MaxForce, dt);
             HandAnatomy.DriveRotation(body, target.rotation, targetAngularVelocity, 40f, MaxTorque, dt);

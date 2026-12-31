@@ -17,21 +17,23 @@ namespace OfficeQuest
         private readonly RaycastHit[] hits = new RaycastHit[10];
         private readonly GameObject root;
         private readonly AudioSource steps;
+        private readonly MapEnvironmentAudio environment;
         private Vector3 lastPosition;
         private float distance, nextScan;
         private bool initialized;
         private int variation;
 
-        public OfficeSoundscape(Transform rig, GameObject map)
+        public OfficeSoundscape(Transform rig, GameObject map, int mapNumber = 1)
         {
             root = new GameObject("Office soundscape");
+            environment = new MapEnvironmentAudio(map, mapNumber, root.transform);
             steps = root.AddComponent<AudioSource>();
             steps.playOnAwake = false;
             steps.spatialBlend = .8f;
             steps.minDistance = .6f;
             steps.maxDistance = 8;
             steps.volume = .55f;
-            if (map != null)
+            if (map != null && !environment.Available)
                 foreach (var filter in map.GetComponentsInChildren<MeshFilter>(true))
                 {
                     string name = filter.name.ToLowerInvariant();
@@ -47,7 +49,7 @@ namespace OfficeQuest
                 s.minDistance = .7f; s.maxDistance = 7; s.volume = 0;
                 sources[i] = s;
             }
-            if (hum == null) hum = MakeHum();
+            if (hum == null && !environment.Available) hum = MakeHum();
         }
 
         public void Tick(Vector3 position, bool grounded, float movement, float dt)
@@ -68,6 +70,7 @@ namespace OfficeQuest
                 }
             }
             else distance = 0;
+            if (environment.Available) { environment.Tick(position, dt); return; }
             if (Time.unscaledTime >= nextScan)
             {
                 nextScan = Time.unscaledTime + .5f;
@@ -118,6 +121,7 @@ namespace OfficeQuest
         public void Stop()
         {
             initialized = false;
+            environment.Stop();
             if (steps != null) steps.Stop();
             foreach (var s in sources) if (s != null) { s.Stop(); s.volume = 0; }
         }

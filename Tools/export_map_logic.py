@@ -116,6 +116,7 @@ def main():
 
     components = {g: list(parts(games[g])) for g in ordered}
     entities, trees, by_go = [], {}, {}
+    next_node = len(nodes)
     errors = Counter()
     for g in ordered:
         for o in components[g]:
@@ -128,7 +129,7 @@ def main():
                 errors[cls] += 1
                 continue
             i, kind = index[g], KINDS[cls]
-            e = dict(node=i, path=paths[i], name=nodes[i]["name"], kind=kind,
+            e = dict(node=i, sourceComponent=o.path_id, path=paths[i], name=nodes[i]["name"], kind=kind,
                      enabled=bool(t.get("isEnabled", not t.get("disabled", False))),
                      once=bool(t.get("onceOnly", False)), locked=bool(t.get("isLocked", t.get("locked", False))),
                      usable=bool(t.get("usable", True)), drawing=bool(t.get("isDrawing", True)),
@@ -216,9 +217,13 @@ def main():
                 if e["target"] == i:
                     e["target"] = -1
             if i in by_go:
-                raise ValueError(f"Multiple supported entities on {i}: {kind}")
-            by_go[i] = e
-            trees[i] = t
+                # Multiple scene components can share one GameObject. Keep
+                # separate logic IDs while retaining the same transform path.
+                e["node"] = next_node
+                next_node += 1
+            else:
+                by_go[i] = e
+            trees[e["node"]] = t
             entities.append(e)
 
     names = defaultdict(list)

@@ -42,7 +42,7 @@ public static class WorldMeshRepair
         Debug.Log("[WorldMeshRepair] Filled " + total + " small planar holes.");
     }
 
-    private static int Repair(Mesh mesh, Vector3 scale)
+    public static int Repair(Mesh mesh, Vector3 scale)
     {
         var vertices = mesh.vertices;
         if (vertices.Length < 3 || vertices.Length > 150000) return 0;

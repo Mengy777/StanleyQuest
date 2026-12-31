@@ -34,16 +34,25 @@ def encode(path):
     return encoded, samples
 
 
-def pack(english, russian, output):
+def pack(english, russian, output, chunk_mb=8):
     output.mkdir(parents=True, exist_ok=True)
     entries = []
-    with (output / "Bank.bytes").open("wb") as bank:
+    bank, chunk = None, 0
+    try:
         for language, folder in (("en", english), ("ru", russian)):
             for path in sorted(folder.glob("*.wav")):
                 encoded, samples = encode(path)
+                if bank is None or (chunk_mb > 0 and bank.tell() and bank.tell() + len(encoded) > chunk_mb * 1024 * 1024):
+                    if bank is not None:
+                        bank.close()
+                        chunk += 1
+                    bank = (output / f"Bank{chunk:03d}.bytes").open("wb")
                 entries.append(dict(key=language + ":" + path.stem.casefold(),
-                                    offset=bank.tell(), samples=samples))
+                                    bank=chunk, offset=bank.tell(), samples=samples))
                 bank.write(encoded)
+    finally:
+        if bank is not None:
+            bank.close()
     if not entries:
         raise ValueError("No narration files found")
     (output / "Index.json").write_text(
@@ -55,5 +64,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     for name in ("english", "russian", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--chunk-mb", type=int, default=8)
     args = parser.parse_args()
-    pack(args.english, args.russian, args.output)
+    pack(args.english, args.russian, args.output, args.chunk_mb)

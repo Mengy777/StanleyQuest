@@ -15,9 +15,9 @@ namespace OfficeQuest
         private bool loaded;
         private float elapsed;
 
-        public static void Begin()
+        public static void Begin(bool resume = true)
         {
-            continuation = true;
+            continuation = resume;
             if (instance != null) return;
             var root = new GameObject("Story transition");
             DontDestroyOnLoad(root);

@@ -10,6 +10,7 @@ using UnityEngine.Rendering;
 
 public static class StanleyMapImporter
 {
+    private static bool batchImport;
     public const string Root = "Assets/ThirdPartyGameData/Map1";
     public const string ScenePath = Root + "/Map1VR.unity";
     public const string Map2Root = "Assets/ThirdPartyGameData/Map2";
@@ -78,6 +79,9 @@ public static class StanleyMapImporter
 
     public const string MenuRoot = "Assets/ThirdPartyGameData/MenuPC";
 
+    private static string TexturePath(string root, string name) =>
+        name.StartsWith("Assets/", StringComparison.Ordinal) ? name : root + "/Textures/" + name;
+
     [MenuItem("StanleyQuest/Import local Map 1")]
     public static void Import()
     {
@@ -114,26 +118,68 @@ public static class StanleyMapImporter
     [MenuItem("StanleyQuest/Import local Confusion restart")]
     public static void ImportMap5() => ImportAdditionalMap(5);
 
+    public static void ImportExtraRoutes()
+    {
+        AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+        batchImport = true;
+        try
+        {
+            for (int number = 6; number <= StoryMapCatalog.LastMap; number++)
+            {
+                if (AssetDatabase.LoadAssetAtPath<SceneAsset>(StoryMapCatalog.ScenePath(number)) != null) continue;
+                ImportAdditionalMap(number);
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                EditorUtility.UnloadUnusedAssetsImmediate();
+            }
+        }
+        finally { batchImport = false; }
+    }
+
     private static void ImportAdditionalMap(int number)
     {
-        string root = number == 2 ? Map2Root : number == 3 ? Map3Root : number == 4 ? Map4Root : Map5Root;
-        string scenePath = number == 2 ? Map2Scene : number == 3 ? Map3Scene : number == 4 ? Map4Scene : Map5Scene;
+        string scenePath = StoryMapCatalog.ScenePath(number);
+        string root = Path.GetDirectoryName(scenePath).Replace('\\', '/');
         if (!File.Exists(root + "/map.json") || !File.Exists(root + "/meshes.bytes"))
             throw new FileNotFoundException("Export local Map " + number + " first.");
         if (!Application.isBatchMode && !EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
             throw new OperationCanceledException("Import canceled.");
-        AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+        if (!batchImport) AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
         var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
         var map = CreateGeometry(root, false, number);
         // Map 2's info_player_start sits in an off-route reflectivity reference cube.
         // The first elevator destination is the actual entrance to the playable route.
-        string spawnName = number == 2 ? "teleportdest1" : "info_player_start";
-        var spawn = map.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == spawnName);
+        string[] spawnNames = number == 2 ? new[] { "teleportdest1" } :
+            new[] { "info_player_start", "Player Start", "PLAYER START", "apartmentendingstart",
+                "teleportdest1", "teleportdest", "introcamera5" };
+        var transforms = map.GetComponentsInChildren<Transform>(true);
+        var spawn = spawnNames.Select(name => transforms.FirstOrDefault(t =>
+            string.Equals(t.name, name, StringComparison.OrdinalIgnoreCase))).FirstOrDefault(t => t != null);
+        if (spawn == null)
+            spawn = transforms.FirstOrDefault(t => t.name.StartsWith("info_player_start (", StringComparison.OrdinalIgnoreCase));
+        // The Eight scene has no player-start entity. Enter from its door.
+        if (spawn == null && number == 30)
+            spawn = transforms.FirstOrDefault(t => t.name == "door16-combined-boss-enter");
+        if (spawn == null && number >= 6)
+        {
+            var data = MapLogicData.Load(number);
+            var destination = data.entities.FirstOrDefault(e => e.kind == "destination");
+            if (destination != null) spawn = MapLogicData.Resolve(map.transform, destination.path);
+        }
         if (spawn == null) throw new Exception("Map " + number + " spawn is missing.");
         var player = new GameObject("VR player").AddComponent<OfficeBootstrap>();
         Vector3 facing = Vector3.ProjectOnPlane(spawn.forward, Vector3.up);
         if (facing.sqrMagnitude < .01f) facing = Vector3.Cross(spawn.right, Vector3.up);
         Vector3 position = spawn.position + (number == 2 ? Vector3.up * .06f : Vector3.zero);
+        if (number == 30) position -= facing.normalized * 1.2f;
+        if (spawn.name.IndexOf("camera", StringComparison.OrdinalIgnoreCase) >= 0)
+            position -= Vector3.up * 1.65f;
+        if (number >= 6)
+        {
+            Physics.SyncTransforms();
+            if (Physics.Raycast(position + Vector3.up * .4f, Vector3.down, out var floor, 3f,
+                ~0, QueryTriggerInteraction.Ignore) && floor.normal.y > .65f)
+                position = floor.point + Vector3.up * .05f;
+        }
         player.ConfigureImportedEnvironment(position, Quaternion.LookRotation(facing, Vector3.up).eulerAngles.y, number);
         if (!EditorSceneManager.SaveScene(scene, scenePath)) throw new Exception("Could not save Map " + number);
         AssetDatabase.SaveAssets();
@@ -157,7 +203,7 @@ public static class StanleyMapImporter
         {
             foreach (string name in data.materials.Select(m => m.texture).Where(n => !string.IsNullOrEmpty(n)).Distinct())
             {
-                var textureImporter = AssetImporter.GetAtPath(rootPath + "/Textures/" + name) as TextureImporter;
+                var textureImporter = AssetImporter.GetAtPath(TexturePath(rootPath, name)) as TextureImporter;
                 if (textureImporter == null) continue;
                 var android = textureImporter.GetPlatformTextureSettings("Android");
                 if (textureImporter.maxTextureSize == 2048 && textureImporter.anisoLevel >= 4 &&
@@ -199,7 +245,7 @@ public static class StanleyMapImporter
         var meshes = new Mesh[data.meshes.Length];
         var worldMeshes = new HashSet<int>(data.nodes.Where(n => n.name == "static world geo" && n.mesh >= 0)
             .Select(n => n.mesh));
-        int removedTriangles = 0;
+        int removedTriangles = 0, repairedHoles = 0;
         using (var stream = File.OpenRead(rootPath + "/meshes.bytes"))
         using (var reader = new BinaryReader(stream))
         {
@@ -246,10 +292,13 @@ public static class StanleyMapImporter
                 }
                 if (!spec.normals) mesh.RecalculateNormals();
                 mesh.RecalculateBounds();
+                if (!menu && worldMeshes.Contains(i))
+                    repairedHoles += WorldMeshRepair.Repair(mesh, Vector3.one * 2f);
                 meshes[i] = mesh;
             }
         }
-        if (!menu) Debug.Log("[StanleyMapImporter] Removed degenerate triangles: " + removedTriangles);
+        if (!menu) Debug.Log("[StanleyMapImporter] Removed degenerate triangles: " + removedTriangles +
+            ", repaired small holes: " + repairedHoles);
         AssetDatabase.CreateAsset(meshes[0], bankPath);
         for (int i = 1; i < meshes.Length; i++) AssetDatabase.AddObjectToAsset(meshes[i], bankPath);
 
@@ -292,7 +341,7 @@ public static class StanleyMapImporter
             }
             if (!string.IsNullOrEmpty(spec.texture))
             {
-                var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(rootPath + "/Textures/" + spec.texture);
+                var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(TexturePath(rootPath, spec.texture));
                 if (texture != null)
                 {
                     material.mainTexture = texture;
@@ -349,6 +398,8 @@ public static class StanleyMapImporter
                 if (mapNumber <= 3 && parts.Length > 1 && int.TryParse(parts[1], out int area) &&
                     (mapNumber == 2 ? area > 1 : area > 6 && area != 27))
                     streamingAreas.Add(obj.transform);
+                else if (mapNumber >= 6 && node.name.EndsWith("_STATIC", StringComparison.OrdinalIgnoreCase))
+                    streamingAreas.Add(obj.transform);
             }
             // Alternate story states are activated by the original game's logic.
             // The exported scene has no such logic, so keep them inactive initially.
@@ -383,6 +434,8 @@ public static class StanleyMapImporter
                 renderer.sharedMaterials = assigned;
                 renderer.shadowCastingMode = ShadowCastingMode.Off;
                 renderer.receiveShadows = false;
+                if (!menu && worldSurface)
+                    GameObjectUtility.SetStaticEditorFlags(obj, StaticEditorFlags.BatchingStatic);
                 if (node.lightmap >= 0 && node.lightmap < lightmaps.Count)
                     lightmapBindings.Add(new ImportedLightmaps.Binding
                     { renderer = renderer, index = node.lightmap, scaleOffset = node.lightmapST });
@@ -461,7 +514,9 @@ public static class StanleyMapImporter
         }
         root.AddComponent<ImportedLightmaps>().Configure(lightmaps.ToArray(), lightmapBindings.ToArray(), menu, !menu);
         if (!menu && streamingAreas.Count > 0)
-            root.AddComponent<MapAreaVisibility>().Configure(streamingAreas.ToArray());
+            root.AddComponent<MapAreaVisibility>().Configure(streamingAreas.ToArray(),
+                mapNumber == 10 || mapNumber == 15 || mapNumber == 24 || mapNumber == 26,
+                mapNumber >= 6 ? 60f : 22f, mapNumber >= 6 ? 72f : 28f);
         return root;
     }
 

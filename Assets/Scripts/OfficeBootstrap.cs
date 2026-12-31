@@ -32,11 +32,13 @@ namespace OfficeQuest
         private GameObject importedMap;
         [SerializeField] private int mapNumber = 1;
         private string pendingLevel;
+        private bool pendingMainMenu;
+        private bool sessionStarted;
         private Transform pendingDestination, pendingOrientation;
         private AsyncOperation loading;
         private VrEnding ending;
         private Material freedomSky, previousSky;
-        private int finalSceneNode = -1;
+        private int finalSceneNode = -1, incorrectEndingNode = -1;
         private string transitionNotice;
         private float noticeUntil;
         private VrPointer pointer, otherPointer;
@@ -127,7 +129,11 @@ namespace OfficeQuest
         private void Awake()
         {
             bool continuation = StoryTransition.ConsumeContinuation();
-            if (continuation) menuStarted = true;
+            if (continuation)
+            {
+                menuStarted = sessionStarted = true;
+                StoryProgress.SaveCheckpoint(mapNumber);
+            }
             Trace("Awake begin");
             Application.onBeforeRender += BeforeRender;
             try
@@ -161,7 +167,7 @@ namespace OfficeQuest
             view = head.gameObject.AddComponent<Camera>();
             view.tag = "MainCamera";
             view.nearClipPlane = 0.08f;
-            view.farClipPlane = mapNumber == 2 ? 180f : 80f;
+            view.farClipPlane = mapNumber == 2 ? 180f : mapNumber >= 6 ? 220f : 80f;
             view.clearFlags = CameraClearFlags.SolidColor;
             view.backgroundColor = new Color(0.12f, 0.18f, 0.22f);
             if (mapNumber == 3)
@@ -204,7 +210,7 @@ namespace OfficeQuest
                 voice.volume = .85f;
                 narrative = new NarrativeDirector(map != null ? map.transform : null, voice, mapNumber);
                 menu.VoiceLanguageChanged += narrative.SetRussianVoice;
-                soundscape = new OfficeSoundscape(rig, map);
+                soundscape = new OfficeSoundscape(rig, map, mapNumber);
                 worldLife = new OfficeWorldLife(map);
                 if (mapNumber == 1 && !continuation) opening = new VrOpening();
                 var logicData = MapLogicData.Load(mapNumber);
@@ -212,17 +218,23 @@ namespace OfficeQuest
                 if (logicData != null && map != null)
                 {
                     narrative.ExternalLogic = true;
-                    mapLogic = new MapLogicRuntime(map.transform, logicData, narrative, portals);
+                    mapLogic = new MapLogicRuntime(map.transform, logicData, narrative, portals, mapNumber);
                     mapLogic.LevelChangeRequested += QueueLevel;
+                    mapLogic.SceneRestartRequested += QueueStoryRestart;
                     mapLogic.TeleportRequested += QueueTeleport;
                     walkGuard = new MapWalkGuard(map.transform);
                     if (mapNumber != 1 || continuation)
                     {
                         narrative.BeginLevel();
-                        if (mapNumber == 3)
+                        if (mapNumber == 3 || mapNumber == 8)
                         {
                             foreach (var entity in logicData.entities)
-                                if (entity.kind == "scene" && entity.name == "VO_3") finalSceneNode = entity.node;
+                            {
+                                if (entity.kind != "scene") continue;
+                                if (mapNumber == 3 && entity.name == "VO_3") finalSceneNode = entity.node;
+                                if (mapNumber == 8 && entity.name == "narratorincorrectfinal2")
+                                    incorrectEndingNode = entity.node;
+                            }
                             narrative.SceneFinished += OnEndingScene;
                         }
                         mapLogic.Begin(continuation, mapNumber == 3);
@@ -230,6 +242,8 @@ namespace OfficeQuest
                     }
                 }
                 menu.RestartRequested += RestartLevel;
+                menu.NewGameRequested += StartNewGame;
+                menu.ContinueRequested += ContinueGame;
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
                 mapRoot = map;
 #endif
@@ -279,7 +293,8 @@ namespace OfficeQuest
                 string scene = pendingLevel;
                 pendingLevel = null;
                 SuspendHands();
-                StoryTransition.Begin();
+                StoryTransition.Begin(!pendingMainMenu);
+                pendingMainMenu = false;
                 loading = SceneManager.LoadSceneAsync(scene, LoadSceneMode.Single);
                 return;
             }
@@ -326,12 +341,12 @@ namespace OfficeQuest
                 if (menu != null && menu.IsOpen) menu.Navigate(movement, turn, Time.unscaledDeltaTime);
                 turnCooldown -= Time.deltaTime;
                 if (Mathf.Abs(turn.x) < 0.3f) turnCooldown = 0;
-                if ((menu == null || !menu.IsOpen) && menu != null && menu.SmoothTurn && Mathf.Abs(turn.x) > .18f)
+                if ((mapLogic == null || !mapLogic.TurnLocked) && (menu == null || !menu.IsOpen) && menu != null && menu.SmoothTurn && Mathf.Abs(turn.x) > .18f)
                 {
                     float magnitude = Mathf.InverseLerp(.18f, 1f, Mathf.Abs(turn.x));
                     TurnAroundHead(Mathf.Sign(turn.x) * magnitude * 90f * Time.deltaTime);
                 }
-                else if ((menu == null || !menu.IsOpen) && (menu == null || !menu.SmoothTurn) &&
+                else if ((mapLogic == null || !mapLogic.TurnLocked) && (menu == null || !menu.IsOpen) && (menu == null || !menu.SmoothTurn) &&
                     Mathf.Abs(turn.x) > 0.7f && turnCooldown <= 0)
                 {
                     TurnAroundHead(Mathf.Sign(turn.x) * (menu != null ? menu.TurnAngle : 30f));
@@ -408,11 +423,23 @@ namespace OfficeQuest
                 if (!menuStarted && (xr || !Application.isMobilePlatform))
                 {
                     menuStarted = true;
+                    menu.ShowCheckpoint = StoryProgress.Checkpoint != 0;
+                    menu.SessionRunning = sessionStarted;
                     menu.Open(head);
                 }
                 else if (menuStarted && toggleMenu)
                 {
-                    if (menu.IsOpen) menu.Close(); else menu.Open(head);
+                    if (menu.IsOpen)
+                    {
+                        if (!sessionStarted) StartNewGame();
+                        menu.Close();
+                    }
+                    else
+                    {
+                        menu.SessionRunning = sessionStarted;
+                        menu.ShowCheckpoint = StoryProgress.Checkpoint != 0;
+                        menu.Open(head);
+                    }
                 }
                 if (menu.IsOpen)
                 {
@@ -480,6 +507,7 @@ namespace OfficeQuest
             if (forward.sqrMagnitude < 0.01f) forward = rig.forward;
             Vector3 rightDir = Vector3.Cross(Vector3.up, forward);
             body.center = new Vector3(head.localPosition.x, 0.85f, head.localPosition.z);
+            if (mapLogic != null && mapLogic.MovementLocked) movement = Vector2.zero;
             Vector3 step = (forward * movement.y + rightDir * movement.x);
             if (step.magnitude > 1) step.Normalize();
             Vector3 motion = step * (menu != null ? menu.WalkSpeed : 1.65f) * Time.deltaTime;
@@ -568,8 +596,23 @@ namespace OfficeQuest
             else hud.SetSubtitle(currentSubtitle);
         }
 
+        private void StartNewGame()
+        {
+            sessionStarted = true;
+            StoryProgress.SaveCheckpoint(1);
+            if (mapNumber != 1) pendingLevel = StoryMapCatalog.Scene(1);
+        }
+
+        private void ContinueGame()
+        {
+            int checkpoint = StoryProgress.Checkpoint;
+            sessionStarted = true;
+            if (checkpoint > 0 && checkpoint != mapNumber) pendingLevel = StoryMapCatalog.Scene(checkpoint);
+        }
+
         private void RestartLevel()
         {
+            StoryProgress.SaveCheckpoint(1);
             if (mapNumber != 1)
             {
                 pendingLevel = "Map1VR";
@@ -611,16 +654,15 @@ namespace OfficeQuest
                 portals?.Render();
         }
 
+        private void QueueStoryRestart(bool mainMenu)
+        {
+            pendingMainMenu = mainMenu;
+            pendingLevel = StoryMapCatalog.Scene(mainMenu ? 1 : mapNumber);
+        }
+
         private void QueueLevel(string destination)
         {
-            string key = (destination ?? "").ToLowerInvariant();
-            if (key == "map2_ud_master") pendingLevel = "Map2VR";
-            else if (key == "map_two_ud_master") pendingLevel = "Map4VR";
-            else if (key == "map_one_ud_master") pendingLevel = "Map5VR";
-            else if (key == "freedom_ud_master") pendingLevel = "Map3VR";
-            else if (key == "map1_ud_master") pendingLevel = "Map1VR";
-            else if (key == "thefirstmap_ud_master" || key == "boss-return-1_ud_master" ||
-                key == "boss-return-2_ud_master" || key == "boss-return-3_ud_master") pendingLevel = "Map1VR";
+            if (StoryMapCatalog.TryResolve(destination, out int number)) pendingLevel = StoryMapCatalog.Scene(number);
             else
             {
                 transitionNotice = "Этот сюжетный переход пока недоступен.";
@@ -637,7 +679,12 @@ namespace OfficeQuest
 
         private void OnEndingScene(int node)
         {
-            if (node == finalSceneNode && ending == null) ending = new VrEnding(head);
+            if (node == incorrectEndingNode && incorrectEndingNode >= 0) StoryProgress.MarkEnding(mapNumber);
+            if (node == finalSceneNode && finalSceneNode >= 0 && ending == null)
+            {
+                StoryProgress.MarkEnding(mapNumber);
+                ending = new VrEnding(head);
+            }
         }
 
         private void OnDestroy()
@@ -646,6 +693,8 @@ namespace OfficeQuest
             if (menu != null)
             {
                 menu.RestartRequested -= RestartLevel;
+                menu.NewGameRequested -= StartNewGame;
+                menu.ContinueRequested -= ContinueGame;
                 if (narrative != null) menu.VoiceLanguageChanged -= narrative.SetRussianVoice;
             }
             comfort?.Dispose();

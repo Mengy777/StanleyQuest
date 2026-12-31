@@ -1,33 +1,34 @@
 Shader "OfficeQuest/MenuScreen"
 {
-    Properties { _MainTex ("Screen", 2D) = "black" {} }
     SubShader
     {
-        Tags { "RenderType"="Opaque" }
-        Cull Off
+        Tags { "Queue"="Transparent" "RenderType"="Opaque" }
+        Cull Off ZWrite Off
         Pass
         {
             CGPROGRAM
             #pragma vertex vert
             #pragma fragment frag
-            #pragma multi_compile_instancing
             #include "UnityCG.cginc"
-            sampler2D _MainTex;
-            struct appdata { float4 vertex : POSITION; float2 uv : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
-            struct v2f { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; UNITY_VERTEX_OUTPUT_STEREO };
+            struct appdata { float4 vertex : POSITION; float2 uv : TEXCOORD0; };
+            struct v2f { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
             v2f vert(appdata v)
             {
                 v2f o;
-                UNITY_SETUP_INSTANCE_ID(v);
-                UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
-                o.pos = UnityObjectToClipPos(v.vertex); o.uv = v.uv; return o;
+                o.pos = UnityObjectToClipPos(v.vertex);
+                o.uv = v.uv;
+                return o;
             }
             fixed4 frag(v2f i) : SV_Target
             {
-                fixed4 c = tex2D(_MainTex, float2(1 - i.uv.x, i.uv.y));
-                float scan = .985 + .015 * sin(i.uv.y * 360 + _Time.y * 1.5);
-                c.rgb *= scan;
-                return c;
+                float2 p = i.uv * 2 - 1;
+                float edge = saturate(1 - dot(p * float2(.64, .72), p * float2(.64, .72)));
+                float sweep = pow(saturate(1 - abs(frac(i.uv.y - _Time.y * .035) - .5) * 15), 2);
+                float scan = cos(i.uv.y * 1250) * .5 + .5;
+                float aa = 1 - saturate(fwidth(i.uv.y * 1250));
+                float3 color = lerp(float3(.035,.063,.09), float3(.10,.17,.23), edge);
+                color += (.012 * sweep + .004 * scan * aa) * float3(.65,.85,1);
+                return fixed4(color, 1);
             }
             ENDCG
         }

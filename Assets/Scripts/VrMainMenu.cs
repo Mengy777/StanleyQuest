@@ -14,7 +14,7 @@ namespace OfficeQuest
             public Action action;
         }
 
-        private enum Page { Main, Settings, Hands, Body, Comfort, Credits }
+        private enum Page { Main, Settings, Hands, Body, Comfort, Credits, Progress }
         private readonly List<Button> buttons = new List<Button>();
         private Transform root, content;
         private Button hovered;
@@ -26,8 +26,12 @@ namespace OfficeQuest
         private float menuTurnCooldown;
         private Renderer statusLight;
         private Material statusMaterial;
+        private Material screenMaterial;
         private Mesh housingMesh, rearMesh;
         public event Action RestartRequested;
+        public event Action NewGameRequested, ContinueRequested;
+        public bool ShowCheckpoint { get; set; }
+        public bool SessionRunning { get; set; }
         public event Action<bool> VoiceLanguageChanged;
         public bool RussianVoice { get; private set; } = true;
         public int ComfortVignette { get; private set; } = 1;
@@ -107,6 +111,7 @@ namespace OfficeQuest
         {
             if (root != null) Destroy(root.gameObject);
             if (statusMaterial != null) Destroy(statusMaterial);
+            if (screenMaterial != null) Destroy(screenMaterial);
             if (housingMesh != null) Destroy(housingMesh);
             if (rearMesh != null) Destroy(rearMesh);
         }
@@ -254,7 +259,13 @@ namespace OfficeQuest
             content = new GameObject("Menu content").transform;
             content.SetParent(root, false);
             buttons.Clear(); hovered = null;
-            MenuSurface(content, Vector3.zero, 2.6f, 1.4625f, "182735FF");
+            var screen = MenuSurface(content, Vector3.zero, 2.6f, 1.4625f, "182735FF");
+            var screenShader = Resources.Load<Shader>("MenuScreen");
+            if (screenShader != null)
+            {
+                if (screenMaterial == null) { screenMaterial = new Material(screenShader); screenMaterial.renderQueue = 3000; }
+                screen.sharedMaterial = screenMaterial;
+            }
             MenuSurface(content, new Vector3(-.57f, .685f, -.004f), 1.30f, .018f, "F4DE23FF", 1);
             var intro = MenuText(content, new Vector3(-.57f, .575f, -.012f), 1.30f, .11f,
                 Color.white, true, 1, false, true);
@@ -264,9 +275,12 @@ namespace OfficeQuest
             title.SetText("THE STANLEY PARABLE:\nULTRA DELUXE");
             if (page == Page.Main)
             {
-                AddButton(-.36f, "Begin the game", Close);
-                AddButton(-.49f, "Settings", () => { page = Page.Settings; Draw(); });
-                AddButton(-.61f, "Credits", () => { page = Page.Credits; Draw(); });
+                if (SessionRunning) AddButton(-.24f, "Вернуться в игру", Close);
+                else if (ShowCheckpoint) AddButton(-.24f, "Продолжить", () => { ContinueRequested?.Invoke(); Close(); });
+                if (!SessionRunning) AddButton(-.36f, "Начать игру", () => { NewGameRequested?.Invoke(); Close(); });
+                AddButton(-.48f, "Настройки", () => { page = Page.Settings; Draw(); });
+                AddButton(-.60f, "Прогресс", () => { page = Page.Progress; Draw(); });
+                AddButton(-.12f, "Credits", () => { page = Page.Credits; Draw(); });
             }
             else if (page == Page.Settings)
             {
@@ -340,6 +354,13 @@ namespace OfficeQuest
                 AddButton(-.59f, "Назад", () => { page = Page.Hands; Draw(); });
                 var value = MenuText(content, new Vector3(.43f, -.22f, -.014f), 1.1f, .24f, Color.white, true, 2);
                 value.SetText("Тело  " + Mathf.RoundToInt(AvatarScale * 100) + "%\nВысота  " + Mathf.RoundToInt(HeightOffset * 100) + " см");
+            }
+            else if (page == Page.Progress)
+            {
+                var progress = MenuText(content, new Vector3(-.48f, -.14f, -.012f), 1.54f, .18f, Color.white, true, 3);
+                progress.SetText("Посещено концовок  ·  " + StoryProgress.VisitedEndingCount +
+                    "\nКонтрольная точка  ·  " + (StoryProgress.Checkpoint == 0 ? "нет" : StoryProgress.Checkpoint.ToString()));
+                AddButton(-.55f, "Назад", () => { page = Page.Main; Draw(); });
             }
             else
             {

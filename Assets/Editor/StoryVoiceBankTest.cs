@@ -6,7 +6,7 @@ using UnityEngine;
 
 public static class StoryVoiceBankTest
 {
-    [Serializable] private sealed class Entry { public string key; public int offset, samples; }
+    [Serializable] private sealed class Entry { public string key; public int bank, offset, samples; }
     [Serializable] private sealed class Index { public int rate; public Entry[] entries; }
     private static HashSet<string> keys;
     public static bool HasEnglish(string cue)
@@ -30,13 +30,21 @@ public static class StoryVoiceBankTest
                 throw new Exception("ADPCM decoder failed at sample " + i);
         string root = Path.Combine(Application.dataPath, "ThirdPartyGameData/Resources/StoryVoice");
         var index = JsonUtility.FromJson<Index>(File.ReadAllText(Path.Combine(root, "Index.json")));
-        long length = new FileInfo(Path.Combine(root, "Bank.bytes")).Length;
         if (index?.entries == null || index.rate != 22050 || index.entries.Length == 0)
             throw new Exception("Narration bank index is invalid.");
+        var lengths = new Dictionary<int, long>();
         foreach (var e in index.entries)
+        {
+            if (!lengths.TryGetValue(e.bank, out long length))
+            {
+                string path = Path.Combine(root, "Bank" + e.bank.ToString("000") + ".bytes");
+                if (!File.Exists(path) && e.bank == 0) path = Path.Combine(root, "Bank.bytes");
+                lengths[e.bank] = length = new FileInfo(path).Length;
+            }
             if (string.IsNullOrEmpty(e.key) || e.offset < 0 || e.samples <= 0 ||
                 (long)e.offset + (e.samples + 1L) / 2 > length)
                 throw new Exception("Narration bank entry is invalid: " + e.key);
+        }
         Debug.Log("[StoryVoiceBankTest] PASS: decoder and " + index.entries.Length + " entries.");
     }
 }

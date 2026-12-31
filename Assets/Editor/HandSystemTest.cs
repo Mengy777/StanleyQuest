@@ -84,6 +84,7 @@ public static class HandSystemTest
                     "Wrist retained its old world-space transform.");
                 Check(Quaternion.Angle(physical.Wrist.rotation, expected.rotation) < .1f,
                     "Wrist retained its old rotation.");
+                Check(physical.Shapes.Length == 12, "Independent finger contact shapes missing.");
                 var mesh = physical.Wrist.GetComponentInChildren<SkinnedMeshRenderer>().sharedMesh;
                 Check(mesh.blendShapeCount == 5 && mesh.subMeshCount == 2,
                     "Independent finger poses or nail geometry missing.");

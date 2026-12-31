@@ -18,8 +18,10 @@ namespace OfficeQuest
         public int AreaCount => areas.Length;
         public void SetLongSightlines() { enterDistance = 150f; leaveDistance = 165f; }
 
-        public void Configure(Transform[] roots, bool longSightlines = false)
+        public void Configure(Transform[] roots, bool longSightlines = false, float enter = 22f, float leave = 28f)
         {
+            enterDistance = Mathf.Max(1, enter);
+            leaveDistance = Mathf.Max(enterDistance, leave);
             if (longSightlines) SetLongSightlines();
             var result = new Area[roots.Length];
             for (int i = 0; i < roots.Length; i++)

@@ -15,6 +15,8 @@ namespace OfficeQuest
             public MapLogicData.Entity spec;
             public Transform transform;
             public Transform[] shapeTransforms;
+            public Bounds triggerBounds;
+            public bool hasBounds, movingBounds;
             public ImportedHingedDoor door;
             public ImportedLinearMover mover;
             public ImportedTrackTrain train;
@@ -42,6 +44,7 @@ namespace OfficeQuest
         private readonly List<Action> unsubscribe = new List<Action>();
         private readonly NarrativeDirector narrative;
         private readonly OfficePortals portals;
+        private readonly MapPhaseRuntime phases;
         private readonly System.Random random = new System.Random(427);
         private float time;
         private bool begun, suppressFirst, draining;
@@ -57,10 +60,28 @@ namespace OfficeQuest
         public bool FireplaceSoundPlayed { get; private set; }
         public int EntityCount => states.Count;
         public int FiredTriggers { get; private set; }
+        public bool MovementLocked { get; private set; }
+        public bool TurnLocked { get; private set; }
         public event Action<string> LevelChangeRequested;
+        public event Action<bool> SceneRestartRequested;
         public event Action<Transform, Transform> TeleportRequested;
 
-        public MapLogicRuntime(Transform root, MapLogicData data, NarrativeDirector narrative, OfficePortals portals)
+        // Translate only known narrative commands. Never execute the source's
+        // console command strings or scripts.
+        public void ApplyStoryCommand(string command)
+        {
+            string verb = (command ?? "").Trim().Split(' ')[0].ToLowerInvariant();
+            switch (verb)
+            {
+                case "tsp_freezemovement": MovementLocked = true; break;
+                case "tsp_freezeview": TurnLocked = true; break;
+                case "tsp_unfreezestanley": MovementLocked = TurnLocked = false; break;
+                case "tsp_reload": SceneRestartRequested?.Invoke(false); break;
+                case "tsp_mainmenu": SceneRestartRequested?.Invoke(true); break;
+            }
+        }
+
+        public MapLogicRuntime(Transform root, MapLogicData data, NarrativeDirector narrative, OfficePortals portals, int mapNumber = 1)
         {
             this.narrative = narrative;
             this.portals = portals;
@@ -109,7 +130,7 @@ namespace OfficeQuest
                 }
                 if (spec.kind == "button")
                 {
-                    if (root.name == "Map 2 local geometry" &&
+                    if (mapNumber >= 6 || root.name == "Map 2 local geometry" &&
                         (spec.name == "controls_enable" || spec.name == "countdown_voltbutton" ||
                          (spec.name == "func_button" && (spec.links?.Length ?? 0) > 0)))
                         state.button = ControlPanelButton.Create(transform);
@@ -123,6 +144,28 @@ namespace OfficeQuest
             }
             foreach (var state in states.Values)
             {
+                if (state.shapeTransforms != null)
+                {
+                    var shapes = state.spec.shapes ?? Array.Empty<MapLogicData.Shape>();
+                    for (int i = 0; i < shapes.Length; i++)
+                    {
+                        var tr = state.shapeTransforms[i];
+                        if (tr == null) continue;
+                        Vector3 half = shapes[i].size * .5f;
+                        Vector3 x = tr.TransformVector(new Vector3(half.x, 0, 0));
+                        Vector3 y = tr.TransformVector(new Vector3(0, half.y, 0));
+                        Vector3 z = tr.TransformVector(new Vector3(0, 0, half.z));
+                        Vector3 ext = new Vector3(Mathf.Abs(x.x) + Mathf.Abs(y.x) + Mathf.Abs(z.x),
+                            Mathf.Abs(x.y) + Mathf.Abs(y.y) + Mathf.Abs(z.y),
+                            Mathf.Abs(x.z) + Mathf.Abs(y.z) + Mathf.Abs(z.z));
+                        var bounds = new Bounds(tr.TransformPoint(shapes[i].center), ext * 2);
+                        if (!state.hasBounds) { state.triggerBounds = bounds; state.hasBounds = true; }
+                        else state.triggerBounds.Encapsulate(bounds);
+                        if (tr.GetComponentInParent<ImportedHingedDoor>() != null ||
+                            tr.GetComponentInParent<ImportedLinearMover>() != null ||
+                            tr.GetComponentInParent<ImportedTrackTrain>() != null) state.movingBounds = true;
+                    }
+                }
                 if (state.train == null) continue;
                 state.train.Configure(state.spec, root.lossyScale.x,
                     node => states.TryGetValue(node, out var s) ? s.transform : null,
@@ -156,6 +199,7 @@ namespace OfficeQuest
                 bossWrong = states.Values.FirstOrDefault(s => s.spec.name == "narratorbosswrong");
             }
             if (narrative != null) narrative.SceneFinished += OnSceneFinished;
+            if (mapNumber >= 6) phases = new MapPhaseRuntime(root, mapNumber, this);
             Reset();
         }
 
@@ -189,6 +233,7 @@ namespace OfficeQuest
         public void Reset()
         {
             begun = false; suppressFirst = false; time = 0; FiredTriggers = 0;
+            MovementLocked = TurnLocked = false;
             controlLight = controlLightTarget = 0;
             if (controlRoom)
             {
@@ -200,9 +245,11 @@ namespace OfficeQuest
             FireplaceSoundPlayed = false;
             if (fireplaceAudio != null) fireplaceAudio.Stop();
             deliveries.Clear(); firedLinks.Clear(); resetting.Clear();
+            phases?.Reset();
             foreach (var state in states.Values)
             {
-                state.enabled = state.spec.enabled;
+                // FuncButton.Use checks its lock, not HammerEntity.isEnabled.
+                state.enabled = state.spec.kind == "button" || state.spec.enabled;
                 state.locked = state.spec.locked;
                 state.inside = state.fired = state.killed = false;
                 state.value = state.spec.value;
@@ -220,6 +267,7 @@ namespace OfficeQuest
         {
             if (begun) return;
             begun = true; suppressFirst = skipped;
+            phases?.Begin();
             foreach (var state in states.Values)
                 if (state.spec.kind == "relay" && state.spec.auto && state.enabled)
                     Emit(state.spec.node, 4); // LogicRelay.Start uses OnSpawn.
@@ -242,6 +290,7 @@ namespace OfficeQuest
         {
             if (!begun) return;
             time += Mathf.Max(0, dt);
+            phases?.Tick(dt);
             if (controlRoom && controlLight != controlLightTarget)
             {
                 controlLight = Mathf.MoveTowards(controlLight, controlLightTarget, Mathf.Max(0, dt) * .8f);
@@ -261,7 +310,8 @@ namespace OfficeQuest
                 if (!state.enabled) { state.inside = false; continue; }
                 bool inside = false;
                 var shapes = state.spec.shapes ?? Array.Empty<MapLogicData.Shape>();
-                for (int i = 0; i < shapes.Length; i++)
+                for (int i = 0; i < shapes.Length && (state.movingBounds || !state.hasBounds ||
+                    state.triggerBounds.Contains(point)); i++)
                 {
                     var shape = shapes[i];
                     var shapeTransform = state.shapeTransforms[i];
@@ -426,6 +476,7 @@ namespace OfficeQuest
         private void Emit(int node, int output, float? value = null)
         {
             if (!states.TryGetValue(node, out var source)) return;
+            phases?.Output(node, output);
             var links = source.spec.links ?? Array.Empty<MapLogicData.Link>();
             // When a map output unlocks and opens the same door, unlock first.
             foreach (var link in links.Where(l => l.output == output)

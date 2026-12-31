@@ -7,7 +7,7 @@ namespace OfficeQuest
     // Local IMA ADPCM narration. Decode only the clips currently being played.
     public static class StoryVoiceBank
     {
-        [Serializable] private sealed class Entry { public string key; public int offset, samples; }
+        [Serializable] private sealed class Entry { public string key; public int bank, offset, samples; }
         [Serializable] private sealed class Index { public int rate; public Entry[] entries; }
         private static readonly int[] Steps = {
             7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,
@@ -19,7 +19,8 @@ namespace OfficeQuest
         };
         private static readonly int[] Adjustment = { -1,-1,-1,-1,2,4,6,8 };
         private static Dictionary<string, Entry> entries;
-        private static byte[] data;
+        private static readonly Dictionary<int, byte[]> banks = new Dictionary<int, byte[]>();
+        private static readonly List<int> bankOrder = new List<int>();
         private static int rate;
         private static readonly Dictionary<string, AudioClip> clips = new Dictionary<string, AudioClip>(StringComparer.OrdinalIgnoreCase);
         private static readonly List<string> recent = new List<string>();
@@ -35,6 +36,8 @@ namespace OfficeQuest
                 recent.Remove(key); recent.Add(key);
                 return cached;
             }
+            byte[] data = GetBank(entry.bank);
+            if (data == null) return null;
             int bytes = (entry.samples + 1) / 2;
             if (entry.offset < 0 || entry.samples <= 0 || entry.offset > data.Length - bytes) return null;
             var samples = Decode(data, entry.offset, entry.samples);
@@ -72,17 +75,35 @@ namespace OfficeQuest
         private static bool Load()
         {
             var index = Resources.Load<TextAsset>("StoryVoice/Index");
-            var bank = Resources.Load<TextAsset>("StoryVoice/Bank");
-            if (index == null || bank == null) return false;
+            if (index == null) return false;
             var parsed = JsonUtility.FromJson<Index>(index.text);
             if (parsed?.entries == null || parsed.rate <= 0) return false;
-            data = bank.bytes; rate = parsed.rate;
+            rate = parsed.rate;
             entries = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
             foreach (var entry in parsed.entries)
                 if (!string.IsNullOrEmpty(entry.key)) entries[entry.key] = entry;
             Resources.UnloadAsset(index);
-            Resources.UnloadAsset(bank);
             return true;
+        }
+
+        private static byte[] GetBank(int number)
+        {
+            if (banks.TryGetValue(number, out var data))
+            {
+                bankOrder.Remove(number); bankOrder.Add(number);
+                return data;
+            }
+            var asset = Resources.Load<TextAsset>("StoryVoice/Bank" + number.ToString("000"));
+            if (asset == null && number == 0) asset = Resources.Load<TextAsset>("StoryVoice/Bank");
+            if (asset == null) return null;
+            data = asset.bytes;
+            Resources.UnloadAsset(asset);
+            banks[number] = data; bankOrder.Add(number);
+            while (bankOrder.Count > 2)
+            {
+                int oldest = bankOrder[0]; bankOrder.RemoveAt(0); banks.Remove(oldest);
+            }
+            return data;
         }
     }
 }
